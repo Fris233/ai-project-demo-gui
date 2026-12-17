@@ -1,0 +1,30 @@
+# Node.js
+node_modules/
+npm-debug.log*
+*.log
+
+# Python / FastAPI backend
+backend/venv/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# WebStorm / JetBrains IDE
+.idea/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*~
+*.swp
+
+
