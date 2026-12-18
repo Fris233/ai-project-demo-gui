@@ -4,21 +4,23 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="9a88ac69-5af6-468e-8b30-021690fe1297" name="Changes" comment="EDA cleaning outputs">
-      <change afterPath="$PROJECT_DIR$/backend/Classification/Neural_Network/baseline_neural_network_CX9.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Classification/Neural_Network/tuned_neural_network_CX9.joblib" afterDir="false" />
+    <list default="true" id="9a88ac69-5af6-468e-8b30-021690fe1297" name="Changes" comment="hooked up models">
+      <change afterPath="$PROJECT_DIR$/backend/Classification/Neural_Network/baseline_neural_network_CX9_PCA.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Clustering/best_kmeans_deduplicated.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Clustering/best_kmeans_with_duplicates.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Regression/nnregresbaseline.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Regression/nnregrestuned.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Regression/svrbaseline.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Regression/svrtuned.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Regression/xgboostbaseline.joblib" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/backend/Regression/xgboosttuned.joblib" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Final.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Final.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Final_Tuned.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Final_Tuned.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Scaling_False_LDA.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Scaling_False_LDA.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Scaling_False_NONE.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Scaling_False_NONE.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Scaling_False_PCA.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Scaling_False_PCA.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Scaling_True_LDA.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Scaling_True_LDA.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Scaling_True_NONE.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Scaling_True_NONE.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Logistic_Regression_Scaling_True_PCA.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Logestic_Regression/Logistic_Regression_Scaling_True_PCA.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Random_Forest_Final.joblib" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Random_Forest/Random_Forest_Final.joblib" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Logestic_Regression/Random_Forest_Final_Tuned.zip" beforeDir="false" afterPath="$PROJECT_DIR$/backend/Classification/Random_Forest/Random_Forest_Final_Tuned.zip" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/backend/Results/Logistic_Regression_Comparing_Results.csv" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/backend/Results/Logistic_Regression_Final_Results.csv" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/backend/Results/Logistic_Regression_Final_Tuned_Results.csv" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/backend/Results/Random_Forest_Final_Results.csv" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/backend/Results/Random_Forest_Final_Tuned_Results.csv" beforeDir="false" />
       <change beforePath="$PROJECT_DIR$/backend/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/backend/main.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/public/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/public/app.js" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/public/style.css" beforeDir="false" afterPath="$PROJECT_DIR$/public/style.css" afterDir="false" />
@@ -66,27 +68,34 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent">{
-  &quot;keyToString&quot;: {
-    &quot;DefaultHtmlFileTemplate&quot;: &quot;HTML File&quot;,
-    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
-    &quot;codeWithMe.voiceChat.enabledByDefault&quot;: &quot;false&quot;,
-    &quot;git-widget-placeholder&quot;: &quot;master&quot;,
-    &quot;javascript.preferred.runtime.type.id&quot;: &quot;node&quot;,
-    &quot;list.type.of.created.stylesheet&quot;: &quot;CSS&quot;,
-    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
-    &quot;node.js.detected.package.jshint&quot;: &quot;true&quot;,
-    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
-    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
-    &quot;node.js.selected.package.jshint&quot;: &quot;&quot;,
-    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
-    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "DefaultHtmlFileTemplate": "HTML File",
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
+    "codeWithMe.voiceChat.enabledByDefault": "false",
+    "git-widget-placeholder": "master",
+    "javascript.preferred.runtime.type.id": "node",
+    "last_opened_file_path": "/home/fris/WebstormProjects/ai-project-demo/backend/Clustering",
+    "list.type.of.created.stylesheet": "CSS",
+    "node.js.detected.package.eslint": "true",
+    "node.js.detected.package.jshint": "true",
+    "node.js.detected.package.tslint": "true",
+    "node.js.selected.package.eslint": "(autodetect)",
+    "node.js.selected.package.jshint": "",
+    "node.js.selected.package.tslint": "(autodetect)",
+    "nodejs_package_manager_path": "npm",
+    "python.packages.toolwindow.project.migrated.to.right.top.v2": "true"
   }
-}</component>
+}]]></component>
   <component name="RecentsManager">
+    <key name="CopyFile.RECENT_KEYS">
+      <recent name="$PROJECT_DIR$/backend/Clustering" />
+      <recent name="$PROJECT_DIR$/backend/Regression" />
+      <recent name="$PROJECT_DIR$/backend/Classification/Neural_Network" />
+    </key>
     <key name="MoveFile.RECENT_KEYS">
       <recent name="$PROJECT_DIR$/backend/Classification/Neural_Network" />
       <recent name="$PROJECT_DIR$/backend/Classification" />
@@ -94,6 +103,11 @@
       <recent name="$PROJECT_DIR$/backend" />
       <recent name="$PROJECT_DIR$/public/photos" />
     </key>
+  </component>
+  <component name="RunAnythingCache">
+    <option name="myCommands">
+      <command value="pip install torch --index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu)" />
+    </option>
   </component>
   <component name="SharedIndexes">
     <attachedChunks>
@@ -111,7 +125,8 @@
       <updated>1797532589007</updated>
       <workItem from="1797532590022" duration="4662000" />
       <workItem from="1797551066286" duration="3000" />
-      <workItem from="1797593768959" duration="3868000" />
+      <workItem from="1797593768959" duration="4661000" />
+      <workItem from="1797601147040" duration="6751000" />
     </task>
     <task id="LOCAL-00001" summary="EDA cleaning outputs">
       <option name="closed" value="true" />
@@ -121,7 +136,15 @@
       <option name="project" value="LOCAL" />
       <updated>1797537362963</updated>
     </task>
-    <option name="localTasksCounter" value="2" />
+    <task id="LOCAL-00002" summary="hooked up models">
+      <option name="closed" value="true" />
+      <created>1797597862290</created>
+      <option name="number" value="00002" />
+      <option name="presentableId" value="LOCAL-00002" />
+      <option name="project" value="LOCAL" />
+      <updated>1797597862290</updated>
+    </task>
+    <option name="localTasksCounter" value="3" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -130,6 +153,7 @@
   <component name="VcsManagerConfiguration">
     <option name="CHECK_CODE_SMELLS_BEFORE_PROJECT_COMMIT" value="false" />
     <MESSAGE value="EDA cleaning outputs" />
-    <option name="LAST_COMMIT_MESSAGE" value="EDA cleaning outputs" />
+    <MESSAGE value="hooked up models" />
+    <option name="LAST_COMMIT_MESSAGE" value="hooked up models" />
   </component>
 </project>

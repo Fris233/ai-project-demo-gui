@@ -1,5 +1,11 @@
 const API_BASE = "http://127.0.0.1:8000";
 
+const CLUSTER_COLORS = [
+    "#a6d36a", "#5ea8c9", "#e07a5f", "#d9a959", "#b28cd9",
+    "#6cd4b0", "#e691b8", "#9eb4cb", "#dce374", "#f0995b",
+    "#7ca2f2", "#d97575"
+];
+
 const ALL_HOTEL_FEATURES = [
     { name: "LeadTime", type: "number", step: "1", defaultValue: 30 },
     { name: "ArrivalDateYear", type: "number", step: "1", defaultValue: 2016 },
@@ -82,6 +88,10 @@ const CLASSIFICATION_DEFAULT_COLS = [
     "ReservedRoomType", "AssignedRoomType", "DepositType", "Agent", "CustomerType"
 ];
 
+const REGRESSION_DEFAULT_COLS = CLASSIFICATION_DEFAULT_COLS.filter(function (c) {
+    return c !== "ADR";
+});
+
 const ICONS = {
     regression:
         '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>',
@@ -98,22 +108,30 @@ const TASK_META = {
         label: "REGRESSION",
         titleWhite: "REGRESSION",
         titleGreen: "ANALYSIS",
-        subtitle: "Predict continuous values side-by-side: Baseline vs Tuned.",
-        fallbackModels: [],
-        defaultCols: ALL_HOTEL_FEATURES.map(function (f) { return f.name; })
+        subtitle: "Compare Neural Network, SVR, and XGBoost regressors side-by-side (Baseline vs Tuned).",
+        csvHint: "Upload any CSV containing the required columns (extra columns are ignored automatically; if the target column is present, MAE/RMSE/R²/MAPE, bias, and Actual-vs-Predicted + Residual plots are computed).",
+        fallbackModels: [
+            { key: "nn_regression", display_name: "Neural Network Regression", left_label: "Baseline", right_label: "Tuned", comparison_title: "Baseline vs Tuned" },
+            { key: "svr_regression", display_name: "SVR", left_label: "Baseline", right_label: "Tuned", comparison_title: "Baseline vs Tuned" },
+            { key: "xgboost_regression", display_name: "XGBoost", left_label: "Baseline", right_label: "Tuned", comparison_title: "Baseline vs Tuned" }
+        ],
+        defaultCols: REGRESSION_DEFAULT_COLS
     },
     classification: {
         label: "CLASSIFICATION",
         titleWhite: "CLASSIFICATION",
         titleGreen: "ANALYSIS",
         subtitle: "Compare Neural Network, Random Forest, and Logistic Regression models side-by-side.",
+        csvHint: "Upload any CSV containing the required columns (extra/leaky columns are ignored automatically; if IsCanceled is present, full evaluation metrics, confusion matrices, and ROC/PR curves are computed).",
         fallbackModels: [
             { key: "neural_network_CX9", display_name: "Neural Network (CX9)", left_label: "Baseline", right_label: "Tuned", comparison_title: "Baseline vs Tuned" },
             { key: "random_forest_final", display_name: "Random Forest (Final)", left_label: "Baseline", right_label: "Tuned", comparison_title: "Baseline vs Tuned" },
             { key: "logistic_regression_final", display_name: "Logistic Regression (Final)", left_label: "Baseline", right_label: "Tuned", comparison_title: "Baseline vs Tuned" },
             { key: "logistic_regression_none", display_name: "Logistic Regression — NONE", left_label: "Unscaled", right_label: "Scaled", comparison_title: "Unscaled vs Scaled" },
             { key: "logistic_regression_pca", display_name: "Logistic Regression — PCA", left_label: "Unscaled", right_label: "Scaled", comparison_title: "Unscaled vs Scaled" },
-            { key: "logistic_regression_lda", display_name: "Logistic Regression — LDA", left_label: "Unscaled", right_label: "Scaled", comparison_title: "Unscaled vs Scaled" }
+            { key: "logistic_regression_lda", display_name: "Logistic Regression — LDA", left_label: "Unscaled", right_label: "Scaled", comparison_title: "Unscaled vs Scaled" },
+            { key: "lr_vs_nn_base_no_pca", display_name: "Baseline — No PCA", left_label: "LR Scaled NONE", right_label: "NN CX9", comparison_title: "LR Scaled NONE vs NN CX9" },
+            { key: "lr_vs_nn_base_pca", display_name: "Baseline — PCA", left_label: "LR Scaled PCA", right_label: "NN CX9 PCA", comparison_title: "LR Scaled PCA vs NN CX9 PCA" }
         ],
         defaultCols: CLASSIFICATION_DEFAULT_COLS
     },
@@ -121,22 +139,44 @@ const TASK_META = {
         label: "CLUSTERING",
         titleWhite: "CLUSTERING",
         titleGreen: "ANALYSIS",
-        subtitle: "Compare Baseline vs Tuned booking segments side-by-side.",
-        fallbackModels: [],
-        defaultCols: ALL_HOTEL_FEATURES.map(function (f) { return f.name; })
+        subtitle: "Compare Best K-Means segments (Deduplicated vs With Duplicates) with 2D PCA maps and overlap analytics.",
+        csvHint: "Upload any CSV containing the required columns (extra columns are ignored by the model; Silhouette, Davies–Bouldin, Calinski–Harabasz, ARI/NMI, 2D PCA cluster projections, and cluster profiles are computed. If IsCanceled is present, it is used strictly to profile each cluster).",
+        fallbackModels: [
+            { key: "kmeans_dedup_vs_dup", display_name: "Best K-Means", left_label: "Deduplicated", right_label: "With Duplicates", comparison_title: "Deduplicated vs With Duplicates" }
+        ],
+        defaultCols: CLASSIFICATION_DEFAULT_COLS
     }
 };
 
-const DELTA_SPECS = [
-    { key: "accuracy", label: "ACC", higherBetter: true },
-    { key: "balanced_accuracy", label: "BAL ACC", higherBetter: true },
-    { key: "precision", label: "PREC", higherBetter: true },
-    { key: "recall", label: "REC", higherBetter: true },
-    { key: "specificity", label: "SPEC", higherBetter: true },
-    { key: "f1", label: "F1", higherBetter: true },
-    { key: "roc_auc", label: "ROC-AUC", higherBetter: true },
-    { key: "avg_precision", label: "PR-AUC", higherBetter: true },
-    { key: "log_loss", label: "LOG LOSS", higherBetter: false }
+const CLS_DELTA_SPECS = [
+    { key: "accuracy", label: "ACC", higherBetter: true, digits: 4 },
+    { key: "balanced_accuracy", label: "BAL ACC", higherBetter: true, digits: 4 },
+    { key: "precision", label: "PREC", higherBetter: true, digits: 4 },
+    { key: "recall", label: "REC", higherBetter: true, digits: 4 },
+    { key: "specificity", label: "SPEC", higherBetter: true, digits: 4 },
+    { key: "f1", label: "F1", higherBetter: true, digits: 4 },
+    { key: "roc_auc", label: "ROC-AUC", higherBetter: true, digits: 4 },
+    { key: "avg_precision", label: "PR-AUC", higherBetter: true, digits: 4 },
+    { key: "log_loss", label: "LOG LOSS", higherBetter: false, digits: 4 }
+];
+
+const REG_DELTA_SPECS = [
+    { key: "mae", label: "MAE", higherBetter: false, digits: 3 },
+    { key: "rmse", label: "RMSE", higherBetter: false, digits: 3 },
+    { key: "mse", label: "MSE", higherBetter: false, digits: 2 },
+    { key: "r2", label: "R²", higherBetter: true, digits: 4 },
+    { key: "medae", label: "MedAE", higherBetter: false, digits: 3 },
+    { key: "mape_pct", label: "MAPE%", higherBetter: false, digits: 2 },
+    { key: "max_error", label: "MAX ERR", higherBetter: false, digits: 2 },
+    { key: "bias", label: "BIAS", higherBetter: null, digits: 3, improvedFlag: "bias_improved" }
+];
+
+const CLU_DELTA_SPECS = [
+    { key: "silhouette", label: "SILHOUETTE", higherBetter: true, digits: 4 },
+    { key: "davies_bouldin", label: "DAVIES–BOULDIN", higherBetter: false, digits: 4 },
+    { key: "calinski_harabasz", label: "CALINSKI–HAR.", higherBetter: true, digits: 1 },
+    { key: "mean_distance", label: "MEAN DIST", higherBetter: false, digits: 4 },
+    { key: "n_clusters", label: "K", higherBetter: null, digits: 0 }
 ];
 
 const mainContent = document.getElementById("main-content");
@@ -163,6 +203,11 @@ function numStr(val, digits) {
 function rowPct(part, total) {
     if (!total) return "0.0%";
     return ((part / total) * 100).toFixed(1) + "%";
+}
+
+function clusterColor(cid) {
+    const idx = Math.abs(parseInt(cid, 10) || 0) % CLUSTER_COLORS.length;
+    return CLUSTER_COLORS[idx];
 }
 
 navButtons.forEach(function (btn) {
@@ -243,16 +288,20 @@ async function parseErrorDetail(res) {
     return "HTTP " + res.status;
 }
 
-function renderVariantStatusPill(label, info) {
+function renderVariantStatusPill(label, info, task) {
     if (!info) return "";
     if (info.available) {
-        const thresh =
-            info.threshold !== null && info.threshold !== undefined
-                ? " (thr " + Number(info.threshold).toFixed(2) + ")"
-                : "";
+        let extra = "";
+        if (task === "classification" && info.threshold !== null && info.threshold !== undefined) {
+            extra = " (thr " + Number(info.threshold).toFixed(2) + ")";
+        } else if (task === "clustering" && info.n_clusters !== null && info.n_clusters !== undefined) {
+            extra = " (K=" + info.n_clusters + ")";
+        } else if (task === "regression" && info.target_col) {
+            extra = " (target: " + info.target_col + ")";
+        }
         return (
             '<span class="model-status-pill ok">' +
-            escapeHtml(label) + ": Ready" + escapeHtml(thresh) +
+            escapeHtml(label) + ": Ready" + escapeHtml(extra) +
             "</span>"
         );
     }
@@ -263,6 +312,75 @@ function renderVariantStatusPill(label, info) {
     );
 }
 
+function renderInputSummaryNote(summary) {
+    if (!summary) return "";
+    const parts = ["Used " + summary.used_columns + " feature cols"];
+    if (summary.applied_aliases && summary.applied_aliases.length) {
+        parts.push("Renamed: " + summary.applied_aliases.join(", "));
+    }
+    if (summary.ignored_columns && summary.ignored_columns.length) {
+        parts.push("Ignored: " + summary.ignored_columns.join(", "));
+    }
+    const coercedKeys = summary.coerced_nulls ? Object.keys(summary.coerced_nulls) : [];
+    if (coercedKeys.length) {
+        const desc = coercedKeys
+            .map(function (k) { return k + " (" + summary.coerced_nulls[k] + ")"; })
+            .join(", ");
+        parts.push("Imputed blanks/NaN: " + desc);
+    }
+    return '<div class="summary-footnote">' + escapeHtml(parts.join("  •  ")) + "</div>";
+}
+
+function renderDeltaStrip(deltas, specs, leftLabel, rightLabel) {
+    if (!deltas) return "";
+    const items = specs
+        .filter(function (d) { return deltas[d.key] !== undefined && deltas[d.key] !== null; })
+        .map(function (d) {
+            const val = Number(deltas[d.key]);
+            const sign = val > 0 ? "+" : "";
+            let cls = "neutral";
+            if (d.improvedFlag && deltas[d.improvedFlag] !== undefined) {
+                cls = deltas[d.improvedFlag] ? "gain" : "drop";
+            } else if (d.higherBetter !== null && Math.abs(val) >= 0.00005) {
+                const improved = d.higherBetter ? val > 0 : val < 0;
+                cls = improved ? "gain" : "drop";
+            }
+            return (
+                '<span class="delta-chip ' + cls + '">' +
+                escapeHtml(d.label) + " <strong>" + sign + val.toFixed(d.digits) + "</strong>" +
+                "</span>"
+            );
+        })
+        .join("");
+
+    if (!items) return "";
+    return (
+        '<div class="delta-strip">' +
+        '<span class="delta-strip-label">Δ ' + escapeHtml(rightLabel.toUpperCase() + " − " + leftLabel.toUpperCase()) + "</span>" +
+        '<div class="delta-chip-row">' + items + "</div>" +
+        "</div>"
+    );
+}
+
+function renderPlotPanel(imgB64, title, dlName) {
+    if (!imgB64) return "";
+    const dataUrl = "data:image/png;base64," + imgB64;
+    return (
+        '<div class="eval-plot-wrap">' +
+        '<div class="eval-plot-header">' +
+        '<span class="eval-subhead" style="margin-bottom:0;">' + escapeHtml(title) + "</span>" +
+        '<a class="doom-btn secondary compact" href="' + dataUrl + '" download="' + escapeHtml(dlName) + '">Download PNG</a>' +
+        "</div>" +
+        '<div class="eval-plot-stage">' +
+        '<img src="' + dataUrl + '" alt="' + escapeHtml(title) + '" />' +
+        "</div>" +
+        "</div>"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Manual single-row comparison cards
+// ---------------------------------------------------------------------------
 function renderManualVariantCard(roleTitle, isRight, data, task) {
     const cardClass = isRight ? "variant-card tuned" : "variant-card baseline";
     if (!data || !data.available) {
@@ -310,6 +428,51 @@ function renderManualVariantCard(roleTitle, isRight, data, task) {
         );
     }
 
+    if (task === "regression") {
+        return (
+            '<div class="' + cardClass + '">' +
+            '<div class="variant-head">' +
+            '<span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + "</span>" +
+            '<span class="variant-file">' + escapeHtml(data.file) + "</span>" +
+            "</div>" +
+            '<div class="variant-main-row">' +
+            '<span class="pred-badge safe">' + escapeHtml(numStr(data.prediction, 2)) + "</span>" +
+            '<span class="variant-latency">' + data.latency_ms + " ms</span>" +
+            "</div>" +
+            '<div class="prob-meta">' +
+            "<span>Predicted " + escapeHtml(data.target_col || "Target") + ": <strong>" + escapeHtml(numStr(data.prediction, 4)) + "</strong></span>" +
+            "</div>" +
+            "</div>"
+        );
+    }
+
+    // Clustering
+    const cc = clusterColor(data.cluster);
+    let distBarsHtml = "";
+    if (data.centroid_distances && data.centroid_distances.length) {
+        const maxD = Math.max.apply(null, data.centroid_distances.concat([0.0001]));
+        distBarsHtml =
+            '<div class="dist-section">' +
+            '<div class="eval-subhead">DISTANCE TO EACH CENTROID (SMALLER = CLOSER FIT)</div>' +
+            '<div class="dist-list">' +
+            data.centroid_distances
+                .map(function (d, idx) {
+                    const isAssigned = idx === data.cluster;
+                    const widthPct = Math.max(4, Math.min(100, (d / maxD) * 100)).toFixed(1);
+                    const barColor = isAssigned ? clusterColor(idx) : "#455246";
+                    return (
+                        '<div class="dist-row' + (isAssigned ? " assigned" : "") + '">' +
+                        '<span class="dist-label">C' + idx + (isAssigned ? " ★" : "") + "</span>" +
+                        '<div class="dist-track"><div class="dist-fill" style="width:' + widthPct + "%;background:" + barColor + ';"></div></div>' +
+                        '<span class="dist-val">' + numStr(d, 4) + "</span>" +
+                        "</div>"
+                    );
+                })
+                .join("") +
+            "</div>" +
+            "</div>";
+    }
+
     return (
         '<div class="' + cardClass + '">' +
         '<div class="variant-head">' +
@@ -317,30 +480,20 @@ function renderManualVariantCard(roleTitle, isRight, data, task) {
         '<span class="variant-file">' + escapeHtml(data.file) + "</span>" +
         "</div>" +
         '<div class="variant-main-row">' +
-        '<span class="pred-badge safe">' + escapeHtml(String(data.prediction)) + "</span>" +
+        '<span class="cluster-badge" style="border-color:' + cc + ";color:" + cc + ';">' +
+        '<span class="cluster-dot" style="background:' + cc + ';"></span>Cluster ' + data.cluster +
+        "</span>" +
         '<span class="variant-latency">' + data.latency_ms + " ms</span>" +
         "</div>" +
+        '<div class="batch-stats">' +
+        "<div><span>Total Clusters</span><strong>" + (data.n_clusters !== null && data.n_clusters !== undefined ? data.n_clusters : "—") + "</strong></div>" +
+        "<div><span>Assigned Dist</span><strong>" + numStr(data.assigned_distance, 4) + "</strong></div>" +
+        "<div><span>2nd Closest</span><strong>" + numStr(data.second_distance, 4) + "</strong></div>" +
+        "<div><span>Margin (d2−d1)</span><strong>" + numStr(data.margin, 4) + "</strong></div>" +
+        "</div>" +
+        distBarsHtml +
         "</div>"
     );
-}
-
-function renderInputSummaryNote(summary) {
-    if (!summary) return "";
-    const parts = ["Used " + summary.used_columns + " feature cols"];
-    if (summary.applied_aliases && summary.applied_aliases.length) {
-        parts.push("Renamed: " + summary.applied_aliases.join(", "));
-    }
-    if (summary.ignored_columns && summary.ignored_columns.length) {
-        parts.push("Ignored: " + summary.ignored_columns.join(", "));
-    }
-    const coercedKeys = summary.coerced_nulls ? Object.keys(summary.coerced_nulls) : [];
-    if (coercedKeys.length) {
-        const desc = coercedKeys
-            .map(function (k) { return k + " (" + summary.coerced_nulls[k] + ")"; })
-            .join(", ");
-        parts.push("Imputed blanks/NaN: " + desc);
-    }
-    return '<div class="summary-footnote">' + escapeHtml(parts.join("  •  ")) + "</div>";
 }
 
 function renderManualComparison(data) {
@@ -348,7 +501,7 @@ function renderManualComparison(data) {
     const rightLabel = data.right_label || "Tuned";
     let bannerHtml = "";
 
-    if (data.agreement !== null && data.agreement !== undefined) {
+    if (data.task === "classification" && data.agreement !== null && data.agreement !== undefined) {
         const agreeClass = data.agreement ? "agree-pill yes" : "agree-pill no";
         const agreeText = data.agreement ? "MODELS AGREE" : "MODELS DISAGREE";
         let deltaHtml = "";
@@ -357,18 +510,32 @@ function renderManualComparison(data) {
             deltaHtml =
                 '<span class="delta-text">Δ Cancel Prob (' +
                 escapeHtml(rightLabel + " − " + leftLabel) +
-                "): <strong>" +
-                sign + (data.delta_probability * 100).toFixed(2) + "%</strong></span>";
-        } else if (data.delta_prediction !== null && data.delta_prediction !== undefined) {
-            const sign = data.delta_prediction >= 0 ? "+" : "";
-            deltaHtml =
-                '<span class="delta-text">Δ Prediction: <strong>' + sign + data.delta_prediction + "</strong></span>";
+                "): <strong>" + sign + (data.delta_probability * 100).toFixed(2) + "%</strong></span>";
         }
         bannerHtml =
-            '<div class="compare-banner">' +
+            '<div class="compare-banner"><div class="banner-left">' +
             '<span class="' + agreeClass + '">' + agreeText + "</span>" +
             deltaHtml +
-            "</div>";
+            "</div></div>";
+    } else if (data.task === "regression" && data.delta_prediction !== null && data.delta_prediction !== undefined) {
+        const sign = data.delta_prediction >= 0 ? "+" : "";
+        const pctPart =
+            data.delta_prediction_pct !== null && data.delta_prediction_pct !== undefined
+                ? " (" + (data.delta_prediction_pct >= 0 ? "+" : "") + data.delta_prediction_pct + "%)"
+                : "";
+        bannerHtml =
+            '<div class="compare-banner"><div class="banner-left">' +
+            '<span class="agree-pill pair">TARGET: ' + escapeHtml(data.target_col || "Target") + "</span>" +
+            '<span class="delta-text">Δ (' + escapeHtml(rightLabel + " − " + leftLabel) + "): <strong>" +
+            sign + numStr(data.delta_prediction, 3) + pctPart +
+            "</strong></span>" +
+            "</div></div>";
+    } else if (data.task === "clustering") {
+        bannerHtml =
+            '<div class="compare-banner"><div class="banner-left">' +
+            '<span class="agree-pill pair">INDEPENDENT CLUSTERINGS</span>' +
+            '<span class="delta-text">Cluster ID numbers are arbitrary across separate K-Means fits — upload a CSV for ARI/NMI overlap and 2D PCA projections.</span>' +
+            "</div></div>";
     }
 
     return (
@@ -381,6 +548,9 @@ function renderManualComparison(data) {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Classification batch rendering
+// ---------------------------------------------------------------------------
 function renderConfusionMatrix(cm) {
     if (!cm) return "";
     const actual0 = cm.tn + cm.fp;
@@ -392,41 +562,22 @@ function renderConfusionMatrix(cm) {
         '<div class="cm-corner">Actual \\ Pred</div>' +
         '<div class="cm-col-head">Pred 0</div>' +
         '<div class="cm-col-head">Pred 1</div>' +
-
         '<div class="cm-row-head">Actual 0</div>' +
-        '<div class="cm-cell good">' +
-        '<span class="cm-label">TN</span>' +
-        "<strong>" + cm.tn.toLocaleString() + "</strong>" +
-        '<span class="cm-pct">' + rowPct(cm.tn, actual0) + "</span>" +
-        "</div>" +
-        '<div class="cm-cell bad">' +
-        '<span class="cm-label">FP</span>' +
-        "<strong>" + cm.fp.toLocaleString() + "</strong>" +
-        '<span class="cm-pct">' + rowPct(cm.fp, actual0) + "</span>" +
-        "</div>" +
-
+        '<div class="cm-cell good"><span class="cm-label">TN</span><strong>' + cm.tn.toLocaleString() + '</strong><span class="cm-pct">' + rowPct(cm.tn, actual0) + "</span></div>" +
+        '<div class="cm-cell bad"><span class="cm-label">FP</span><strong>' + cm.fp.toLocaleString() + '</strong><span class="cm-pct">' + rowPct(cm.fp, actual0) + "</span></div>" +
         '<div class="cm-row-head">Actual 1</div>' +
-        '<div class="cm-cell bad">' +
-        '<span class="cm-label">FN</span>' +
-        "<strong>" + cm.fn.toLocaleString() + "</strong>" +
-        '<span class="cm-pct">' + rowPct(cm.fn, actual1) + "</span>" +
-        "</div>" +
-        '<div class="cm-cell good">' +
-        '<span class="cm-label">TP</span>' +
-        "<strong>" + cm.tp.toLocaleString() + "</strong>" +
-        '<span class="cm-pct">' + rowPct(cm.tp, actual1) + "</span>" +
-        "</div>" +
+        '<div class="cm-cell bad"><span class="cm-label">FN</span><strong>' + cm.fn.toLocaleString() + '</strong><span class="cm-pct">' + rowPct(cm.fn, actual1) + "</span></div>" +
+        '<div class="cm-cell good"><span class="cm-label">TP</span><strong>' + cm.tp.toLocaleString() + '</strong><span class="cm-pct">' + rowPct(cm.tp, actual1) + "</span></div>" +
         "</div>" +
         "</div>"
     );
 }
 
-function renderMetricTiles(metrics) {
+function renderClsMetricTiles(metrics) {
     if (!metrics) return "";
     return (
         '<div class="eval-section">' +
-        '<div class="eval-subhead">PERFORMANCE VS ACTUAL (ISCANCELED — ' +
-        metrics.evaluated_rows.toLocaleString() + " ROWS)</div>" +
+        '<div class="eval-subhead">PERFORMANCE VS ACTUAL (ISCANCELED — ' + metrics.evaluated_rows.toLocaleString() + " ROWS)</div>" +
         '<div class="metric-row">' +
         '<div class="metric-tile"><span>ACC</span><strong>' + numStr(metrics.accuracy, 4) + "</strong></div>" +
         '<div class="metric-tile"><span>BAL ACC</span><strong>' + numStr(metrics.balanced_accuracy, 4) + "</strong></div>" +
@@ -443,103 +594,6 @@ function renderMetricTiles(metrics) {
     );
 }
 
-function renderDeltaStrip(deltas, leftLabel, rightLabel) {
-    if (!deltas) return "";
-    const items = DELTA_SPECS
-        .filter(function (d) { return deltas[d.key] !== undefined && deltas[d.key] !== null; })
-        .map(function (d) {
-            const val = Number(deltas[d.key]);
-            const sign = val > 0 ? "+" : "";
-            let cls = "neutral";
-            if (Math.abs(val) >= 0.00005) {
-                const improved = d.higherBetter ? val > 0 : val < 0;
-                cls = improved ? "gain" : "drop";
-            }
-            return (
-                '<span class="delta-chip ' + cls + '">' +
-                escapeHtml(d.label) + " <strong>" + sign + val.toFixed(4) + "</strong>" +
-                "</span>"
-            );
-        })
-        .join("");
-
-    if (!items) return "";
-    return (
-        '<div class="delta-strip">' +
-        '<span class="delta-strip-label">Δ ' + escapeHtml(rightLabel.toUpperCase() + " − " + leftLabel.toUpperCase()) + "</span>" +
-        '<div class="delta-chip-row">' + items + "</div>" +
-        "</div>"
-    );
-}
-
-function renderEvalPlotPanel(imgB64, modelName, filename) {
-    if (!imgB64) return "";
-    const dataUrl = "data:image/png;base64," + imgB64;
-    const dlName = (filename ? filename.replace(/\.csv$/i, "") : "batch") + "_" + modelName.replace(/\W+/g, "_") + "_eval_curves.png";
-    return (
-        '<div class="eval-plot-wrap">' +
-        '<div class="eval-plot-header">' +
-        '<span class="eval-subhead" style="margin-bottom:0;">ROC &amp; PRECISION–RECALL CURVES (VS ACTUAL ISCANCELED)</span>' +
-        '<a class="doom-btn secondary compact" href="' + dataUrl + '" download="' + escapeHtml(dlName) + '">Download PNG</a>' +
-        "</div>" +
-        '<div class="eval-plot-stage">' +
-        '<img src="' + dataUrl + '" alt="ROC and Precision-Recall Curves" />' +
-        "</div>" +
-        "</div>"
-    );
-}
-
-function renderCsvVariantCard(roleTitle, isRight, data, task) {
-    const cardClass = isRight ? "variant-card tuned" : "variant-card baseline";
-    if (!data || !data.available) {
-        return (
-            '<div class="' + cardClass + '">' +
-            '<div class="variant-head">' +
-            '<span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + "</span>" +
-            '<span class="variant-file">' + escapeHtml((data && data.file) || "—") + "</span>" +
-            "</div>" +
-            '<div class="variant-error">' +
-            escapeHtml((data && data.error) || "Model file not loaded.") +
-            "</div>" +
-            "</div>"
-        );
-    }
-
-    if (task === "classification") {
-        return (
-            '<div class="' + cardClass + '">' +
-            '<div class="variant-head">' +
-            '<span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + "</span>" +
-            '<span class="variant-file">' + escapeHtml(data.file) + "</span>" +
-            "</div>" +
-            '<div class="batch-stats">' +
-            "<div><span>Pred Canceled</span><strong>" + data.predicted_canceled.toLocaleString() + " (" + data.canceled_rate_pct + "%)</strong></div>" +
-            "<div><span>Pred Not Canc.</span><strong>" + data.predicted_not_canceled.toLocaleString() + "</strong></div>" +
-            "<div><span>Avg Prob</span><strong>" + pct(data.avg_probability_cancel) + "</strong></div>" +
-            "<div><span>Threshold</span><strong>" + Number(data.threshold).toFixed(2) + "</strong></div>" +
-            "<div><span>Latency</span><strong>" + data.latency_ms + " ms</strong></div>" +
-            "</div>" +
-            renderMetricTiles(data.metrics) +
-            "</div>"
-        );
-    }
-
-    return (
-        '<div class="' + cardClass + '">' +
-        '<div class="variant-head">' +
-        '<span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + "</span>" +
-        '<span class="variant-file">' + escapeHtml(data.file) + "</span>" +
-        "</div>" +
-        '<div class="batch-stats">' +
-        "<div><span>Mean</span><strong>" + (data.mean_prediction !== null ? data.mean_prediction : "—") + "</strong></div>" +
-        "<div><span>Min</span><strong>" + (data.min_prediction !== null ? data.min_prediction : "—") + "</strong></div>" +
-        "<div><span>Max</span><strong>" + (data.max_prediction !== null ? data.max_prediction : "—") + "</strong></div>" +
-        "<div><span>Latency</span><strong>" + data.latency_ms + " ms</strong></div>" +
-        "</div>" +
-        "</div>"
-    );
-}
-
 function renderResultPill(isCorrect) {
     if (isCorrect === undefined || isCorrect === null) return "—";
     return isCorrect
@@ -547,7 +601,7 @@ function renderResultPill(isCorrect) {
         : '<span class="mini-tag no">Wrong</span>';
 }
 
-function renderCsvComparison(data) {
+function renderClsCsvComparison(data) {
     const leftLabel = data.left_label || "Baseline";
     const rightLabel = data.right_label || "Tuned";
     const agreeHtml =
@@ -570,39 +624,46 @@ function renderCsvComparison(data) {
         ? '<a class="doom-btn secondary compact" href="' + escapeHtml(API_BASE + data.download_url) + '">Download Full CSV</a>'
         : "";
 
-    const hasActual = (data.preview || []).some(function (r) { return r.actual !== undefined; });
-    const isCls = data.task === "classification";
+    function _clsCard(roleTitle, isRight, card) {
+        const cls = isRight ? "variant-card tuned" : "variant-card baseline";
+        if (!card || !card.available) {
+            return (
+                '<div class="' + cls + '">' +
+                '<div class="variant-head"><span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + '</span><span class="variant-file">' + escapeHtml((card && card.file) || "—") + "</span></div>" +
+                '<div class="variant-error">' + escapeHtml((card && card.error) || "Model file not loaded.") + "</div>" +
+                "</div>"
+            );
+        }
+        return (
+            '<div class="' + cls + '">' +
+            '<div class="variant-head"><span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + '</span><span class="variant-file">' + escapeHtml(card.file) + "</span></div>" +
+            '<div class="batch-stats">' +
+            "<div><span>Pred Canceled</span><strong>" + card.predicted_canceled.toLocaleString() + " (" + card.canceled_rate_pct + "%)</strong></div>" +
+            "<div><span>Pred Not Canc.</span><strong>" + card.predicted_not_canceled.toLocaleString() + "</strong></div>" +
+            "<div><span>Avg Prob</span><strong>" + pct(card.avg_probability_cancel) + "</strong></div>" +
+            "<div><span>Threshold</span><strong>" + Number(card.threshold).toFixed(2) + "</strong></div>" +
+            "<div><span>Latency</span><strong>" + card.latency_ms + " ms</strong></div>" +
+            "</div>" +
+            renderClsMetricTiles(card.metrics) +
+            "</div>"
+        );
+    }
 
+    const hasActual = (data.preview || []).some(function (r) { return r.actual !== undefined; });
     const rowsHtml = (data.preview || [])
         .map(function (r) {
             const matchCell =
-                r.agree === undefined
-                    ? "—"
-                    : r.agree
-                        ? '<span class="mini-tag yes">Yes</span>'
-                        : '<span class="mini-tag no">No</span>';
-            const actualCell = hasActual
-                ? "<td>" + (r.actual !== undefined ? escapeHtml(String(r.actual)) : "—") + "</td>"
-                : "";
-            const baseProbCell = isCls
-                ? "<td>" + (r.baseline_prob !== null && r.baseline_prob !== undefined ? pct(r.baseline_prob) : "—") + "</td>"
-                : "";
-            const tunedProbCell = isCls
-                ? "<td>" + (r.tuned_prob !== null && r.tuned_prob !== undefined ? pct(r.tuned_prob) : "—") + "</td>"
-                : "";
-            const baseResCell = isCls && hasActual ? "<td>" + renderResultPill(r.baseline_correct) + "</td>" : "";
-            const tunedResCell = isCls && hasActual ? "<td>" + renderResultPill(r.tuned_correct) + "</td>" : "";
-
+                r.agree === undefined ? "—" : r.agree ? '<span class="mini-tag yes">Yes</span>' : '<span class="mini-tag no">No</span>';
             return (
                 "<tr>" +
                 "<td>" + r.row + "</td>" +
-                actualCell +
+                (hasActual ? "<td>" + (r.actual !== undefined ? escapeHtml(String(r.actual)) : "—") + "</td>" : "") +
                 "<td>" + (r.baseline_pred !== undefined ? escapeHtml(String(r.baseline_pred)) : "—") + "</td>" +
-                baseProbCell +
-                baseResCell +
+                "<td>" + (r.baseline_prob !== null && r.baseline_prob !== undefined ? pct(r.baseline_prob) : "—") + "</td>" +
+                (hasActual ? "<td>" + renderResultPill(r.baseline_correct) + "</td>" : "") +
                 "<td>" + (r.tuned_pred !== undefined ? escapeHtml(String(r.tuned_pred)) : "—") + "</td>" +
-                tunedProbCell +
-                tunedResCell +
+                "<td>" + (r.tuned_prob !== null && r.tuned_prob !== undefined ? pct(r.tuned_prob) : "—") + "</td>" +
+                (hasActual ? "<td>" + renderResultPill(r.tuned_correct) + "</td>" : "") +
                 "<td>" + matchCell + "</td>" +
                 "</tr>"
             );
@@ -614,41 +675,324 @@ function renderCsvComparison(data) {
         "<th>Row</th>" +
         (hasActual ? "<th>Actual</th>" : "") +
         "<th>" + escapeHtml(leftLabel) + " Pred</th>" +
-        (isCls ? "<th>" + escapeHtml(leftLabel) + " Prob</th>" : "") +
-        (isCls && hasActual ? "<th>" + escapeHtml(leftLabel) + " vs Actual</th>" : "") +
+        "<th>" + escapeHtml(leftLabel) + " Prob</th>" +
+        (hasActual ? "<th>" + escapeHtml(leftLabel) + " vs Actual</th>" : "") +
         "<th>" + escapeHtml(rightLabel) + " Pred</th>" +
-        (isCls ? "<th>" + escapeHtml(rightLabel) + " Prob</th>" : "") +
-        (isCls && hasActual ? "<th>" + escapeHtml(rightLabel) + " vs Actual</th>" : "") +
+        "<th>" + escapeHtml(rightLabel) + " Prob</th>" +
+        (hasActual ? "<th>" + escapeHtml(rightLabel) + " vs Actual</th>" : "") +
         "<th>Pair Agree</th>" +
         "</tr>";
 
+    const dlPng = (data.filename ? data.filename.replace(/\.csv$/i, "") : "batch") + "_" + (data.model_key || "cls") + "_roc_pr.png";
     return (
         '<div class="compare-banner">' +
-        '<div class="banner-left">' +
-        gtHtml +
-        agreeHtml +
+        '<div class="banner-left">' + gtHtml + agreeHtml +
         '<span class="delta-text">' + escapeHtml(data.filename || "uploaded.csv") + "  •  " + data.total_rows.toLocaleString() + " rows</span>" +
+        "</div>" + dlHtml +
         "</div>" +
-        dlHtml +
-        "</div>" +
-        renderDeltaStrip(data.metric_deltas, leftLabel, rightLabel) +
+        renderDeltaStrip(data.metric_deltas, CLS_DELTA_SPECS, leftLabel, rightLabel) +
         '<div class="compare-grid">' +
-        renderCsvVariantCard(leftLabel, false, data.baseline, data.task) +
-        renderCsvVariantCard(rightLabel, true, data.tuned, data.task) +
+        _clsCard(leftLabel, false, data.baseline) +
+        _clsCard(rightLabel, true, data.tuned) +
         "</div>" +
         renderInputSummaryNote(data.input_summary) +
-        renderEvalPlotPanel(data.eval_plot_base64, data.model_key || "model", data.filename) +
+        renderPlotPanel(data.eval_plot_base64, "ROC & PRECISION–RECALL CURVES (VS ACTUAL ISCANCELED)", dlPng) +
         '<div class="compare-table-wrap">' +
         '<div class="table-caption">Previewing first ' + (data.preview ? data.preview.length : 0) + " of " + data.total_rows.toLocaleString() + " rows" +
-        (hasActual && isCls ? " (Pair Agree = models match each other; vs Actual = matches IsCanceled)" : "") + "</div>" +
-        '<table class="compare-table">' +
-        "<thead>" + headerHtml + "</thead>" +
-        "<tbody>" + rowsHtml + "</tbody>" +
-        "</table>" +
+        (hasActual ? " (Pair Agree = models match each other; vs Actual = matches IsCanceled)" : "") + "</div>" +
+        '<table class="compare-table"><thead>' + headerHtml + "</thead><tbody>" + rowsHtml + "</tbody></table>" +
         "</div>"
     );
 }
 
+// ---------------------------------------------------------------------------
+// Regression batch rendering
+// ---------------------------------------------------------------------------
+function renderRegMetricTiles(metrics, targetCol) {
+    if (!metrics) return "";
+    return (
+        '<div class="eval-section">' +
+        '<div class="eval-subhead">PERFORMANCE VS ACTUAL (' + escapeHtml((targetCol || "TARGET").toUpperCase()) + " — " + metrics.evaluated_rows.toLocaleString() + " ROWS)</div>" +
+        '<div class="metric-row cols-4">' +
+        '<div class="metric-tile"><span>MAE</span><strong>' + numStr(metrics.mae, 3) + "</strong></div>" +
+        '<div class="metric-tile"><span>RMSE</span><strong>' + numStr(metrics.rmse, 3) + "</strong></div>" +
+        '<div class="metric-tile"><span>R²</span><strong>' + numStr(metrics.r2, 4) + "</strong></div>" +
+        '<div class="metric-tile"><span>MSE</span><strong>' + numStr(metrics.mse, 2) + "</strong></div>" +
+        '<div class="metric-tile"><span>MedAE</span><strong>' + numStr(metrics.medae, 3) + "</strong></div>" +
+        '<div class="metric-tile"><span>MAPE%</span><strong>' + (metrics.mape_pct !== null && metrics.mape_pct !== undefined ? numStr(metrics.mape_pct, 2) + "%" : "—") + "</strong></div>" +
+        '<div class="metric-tile"><span>MAX ERR</span><strong>' + numStr(metrics.max_error, 2) + "</strong></div>" +
+        '<div class="metric-tile"><span>BIAS</span><strong>' + (metrics.bias > 0 ? "+" : "") + numStr(metrics.bias, 3) + "</strong></div>" +
+        "</div>" +
+        "</div>"
+    );
+}
+
+function renderRegCsvComparison(data) {
+    const leftLabel = data.left_label || "Baseline";
+    const rightLabel = data.right_label || "Tuned";
+    const targetCol = data.target_col || "Target";
+
+    let gtHtml = "";
+    if (data.actual_summary) {
+        const a = data.actual_summary;
+        const skippedNote = a.skipped_rows > 0 ? ", " + a.skipped_rows.toLocaleString() + " skipped" : "";
+        gtHtml =
+            '<span class="agree-pill actual">ACTUAL ' + escapeHtml(targetCol.toUpperCase()) +
+            ": mean " + numStr(a.actual_mean, 2) + " ± " + numStr(a.actual_std, 2) +
+            " (" + a.evaluated_rows.toLocaleString() + " rows" + skippedNote + ")</span>";
+    }
+
+    let pairHtml = "";
+    if (data.pair_summary) {
+        const p = data.pair_summary;
+        pairHtml =
+            '<span class="agree-pill pair">PAIR |Δ|: ' + numStr(p.mean_abs_diff, 3) +
+            (p.correlation !== null && p.correlation !== undefined ? "  •  r=" + numStr(p.correlation, 4) : "") +
+            "</span>";
+    }
+
+    const dlHtml = data.download_url
+        ? '<a class="doom-btn secondary compact" href="' + escapeHtml(API_BASE + data.download_url) + '">Download Full CSV</a>'
+        : "";
+
+    function _regCard(roleTitle, isRight, card) {
+        const cls = isRight ? "variant-card tuned" : "variant-card baseline";
+        if (!card || !card.available) {
+            return (
+                '<div class="' + cls + '">' +
+                '<div class="variant-head"><span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + '</span><span class="variant-file">' + escapeHtml((card && card.file) || "—") + "</span></div>" +
+                '<div class="variant-error">' + escapeHtml((card && card.error) || "Model file not loaded.") + "</div>" +
+                "</div>"
+            );
+        }
+        return (
+            '<div class="' + cls + '">' +
+            '<div class="variant-head"><span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + '</span><span class="variant-file">' + escapeHtml(card.file) + "</span></div>" +
+            '<div class="batch-stats">' +
+            "<div><span>Mean Pred</span><strong>" + numStr(card.mean_prediction, 2) + "</strong></div>" +
+            "<div><span>Std Dev</span><strong>" + numStr(card.std_prediction, 2) + "</strong></div>" +
+            "<div><span>Median</span><strong>" + numStr(card.median_prediction, 2) + "</strong></div>" +
+            "<div><span>Min / Max</span><strong>" + numStr(card.min_prediction, 1) + " / " + numStr(card.max_prediction, 1) + "</strong></div>" +
+            "<div><span>Latency</span><strong>" + card.latency_ms + " ms</strong></div>" +
+            "</div>" +
+            renderRegMetricTiles(card.metrics, targetCol) +
+            "</div>"
+        );
+    }
+
+    const hasActual = (data.preview || []).some(function (r) { return r.actual !== undefined; });
+    const rowsHtml = (data.preview || [])
+        .map(function (r) {
+            const bErr = r.baseline_error !== undefined ? (r.baseline_error > 0 ? "+" : "") + numStr(r.baseline_error, 2) : "—";
+            const tErr = r.tuned_error !== undefined ? (r.tuned_error > 0 ? "+" : "") + numStr(r.tuned_error, 2) : "—";
+            return (
+                "<tr>" +
+                "<td>" + r.row + "</td>" +
+                (hasActual ? "<td>" + (r.actual !== undefined ? numStr(r.actual, 2) : "—") + "</td>" : "") +
+                "<td>" + (r.baseline_pred !== undefined ? numStr(r.baseline_pred, 2) : "—") + "</td>" +
+                (hasActual ? "<td>" + bErr + "</td>" : "") +
+                "<td>" + (r.tuned_pred !== undefined ? numStr(r.tuned_pred, 2) : "—") + "</td>" +
+                (hasActual ? "<td>" + tErr + "</td>" : "") +
+                "<td>" + (r.abs_diff !== undefined ? numStr(r.abs_diff, 2) : "—") + "</td>" +
+                "</tr>"
+            );
+        })
+        .join("");
+
+    const headerHtml =
+        "<tr>" +
+        "<th>Row</th>" +
+        (hasActual ? "<th>Actual " + escapeHtml(targetCol) + "</th>" : "") +
+        "<th>" + escapeHtml(leftLabel) + " Pred</th>" +
+        (hasActual ? "<th>" + escapeHtml(leftLabel) + " Err</th>" : "") +
+        "<th>" + escapeHtml(rightLabel) + " Pred</th>" +
+        (hasActual ? "<th>" + escapeHtml(rightLabel) + " Err</th>" : "") +
+        "<th>|Diff|</th>" +
+        "</tr>";
+
+    const plotTitle = data.has_ground_truth
+        ? "ACTUAL VS PREDICTED & RESIDUAL DISTRIBUTION (" + targetCol.toUpperCase() + ")"
+        : "PREDICTED " + targetCol.toUpperCase() + " DISTRIBUTION";
+    const dlPng = (data.filename ? data.filename.replace(/\.csv$/i, "") : "batch") + "_" + (data.model_key || "reg") + "_eval.png";
+
+    return (
+        '<div class="compare-banner">' +
+        '<div class="banner-left">' + gtHtml + pairHtml +
+        '<span class="delta-text">' + escapeHtml(data.filename || "uploaded.csv") + "  •  " + data.total_rows.toLocaleString() + " rows</span>" +
+        "</div>" + dlHtml +
+        "</div>" +
+        renderDeltaStrip(data.metric_deltas, REG_DELTA_SPECS, leftLabel, rightLabel) +
+        '<div class="compare-grid">' +
+        _regCard(leftLabel, false, data.baseline) +
+        _regCard(rightLabel, true, data.tuned) +
+        "</div>" +
+        renderInputSummaryNote(data.input_summary) +
+        renderPlotPanel(data.eval_plot_base64, plotTitle, dlPng) +
+        '<div class="compare-table-wrap">' +
+        '<div class="table-caption">Previewing first ' + (data.preview ? data.preview.length : 0) + " of " + data.total_rows.toLocaleString() + " rows (Err = Predicted − Actual)</div>" +
+        '<table class="compare-table"><thead>' + headerHtml + "</thead><tbody>" + rowsHtml + "</tbody></table>" +
+        "</div>"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Clustering batch rendering
+// ---------------------------------------------------------------------------
+function renderCluProfileTable(profiles, profileCols) {
+    if (!profiles || !profiles.length) return "";
+    const extraCols = profileCols || [];
+    const head =
+        "<tr><th>Cluster</th><th>Count</th><th>Share</th><th>Mean Dist</th>" +
+        extraCols.map(function (c) { return "<th>" + escapeHtml(c) + "</th>"; }).join("") +
+        "</tr>";
+    const body = profiles
+        .map(function (p) {
+            const col = clusterColor(p.cluster);
+            return (
+                "<tr>" +
+                '<td><span class="cluster-chip" style="border-color:' + col + ";color:" + col + ';"><span class="cluster-dot" style="background:' + col + ';"></span>C' + p.cluster + "</span></td>" +
+                "<td>" + p.count.toLocaleString() + "</td>" +
+                "<td>" + numStr(p.share_pct, 1) + "%</td>" +
+                "<td>" + numStr(p.mean_dist, 3) + "</td>" +
+                extraCols
+                    .map(function (c) {
+                        const v = p.stats ? p.stats[c] : null;
+                        if (v === null || v === undefined) return "<td>—</td>";
+                        return "<td>" + numStr(v, c === "Cancel%" ? 1 : 2) + (c === "Cancel%" ? "%" : "") + "</td>";
+                    })
+                    .join("") +
+                "</tr>"
+            );
+        })
+        .join("");
+
+    return (
+        '<div class="cluster-profile-wrap">' +
+        '<div class="eval-subhead">CLUSTER PROFILES (MEANS PER CLUSTER)</div>' +
+        '<div class="cluster-profile-scroll">' +
+        '<table class="compare-table"><thead>' + head + "</thead><tbody>" + body + "</tbody></table>" +
+        "</div>" +
+        "</div>"
+    );
+}
+
+function renderCluCsvComparison(data) {
+    const leftLabel = data.left_label || "Deduplicated";
+    const rightLabel = data.right_label || "With Duplicates";
+
+    let pairHtml = "";
+    if (data.pair_summary) {
+        const p = data.pair_summary;
+        pairHtml =
+            '<span class="agree-pill actual" title="Adjusted Rand Index (1.0 = identical groupings regardless of cluster ID numbering)">ARI: ' + numStr(p.ari, 4) + "</span>" +
+            '<span class="agree-pill pair" title="Normalized Mutual Information (0 = independent, 1 = identical)">NMI: ' + numStr(p.nmi, 4) + "</span>";
+    }
+
+    const dlHtml = data.download_url
+        ? '<a class="doom-btn secondary compact" href="' + escapeHtml(API_BASE + data.download_url) + '">Download Full CSV</a>'
+        : "";
+
+    function _cluCard(roleTitle, isRight, card) {
+        const cls = isRight ? "variant-card tuned" : "variant-card baseline";
+        if (!card || !card.available) {
+            return (
+                '<div class="' + cls + '">' +
+                '<div class="variant-head"><span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + '</span><span class="variant-file">' + escapeHtml((card && card.file) || "—") + "</span></div>" +
+                '<div class="variant-error">' + escapeHtml((card && card.error) || "Model file not loaded.") + "</div>" +
+                "</div>"
+            );
+        }
+        const q = card.quality || {};
+        const silLabel = q.silhouette_sample_size ? "SILHOUETTE (n=" + q.silhouette_sample_size.toLocaleString() + ")" : "SILHOUETTE";
+        return (
+            '<div class="' + cls + '">' +
+            '<div class="variant-head"><span class="variant-tag">' + escapeHtml(roleTitle.toUpperCase()) + '</span><span class="variant-file">' + escapeHtml(card.file) + "</span></div>" +
+            '<div class="batch-stats">' +
+            "<div><span>Clusters (K)</span><strong>" + (card.n_clusters !== null && card.n_clusters !== undefined ? card.n_clusters : "—") + "</strong></div>" +
+            "<div><span>Populated</span><strong>" + card.active_clusters + "</strong></div>" +
+            "<div><span>CSV Inertia</span><strong>" + (card.csv_inertia !== null && card.csv_inertia !== undefined ? card.csv_inertia.toLocaleString() : "—") + "</strong></div>" +
+            "<div><span>Train Inertia</span><strong>" + (card.train_inertia !== null && card.train_inertia !== undefined ? card.train_inertia.toLocaleString() : "—") + "</strong></div>" +
+            "<div><span>Mean Dist</span><strong>" + numStr(card.mean_distance, 4) + "</strong></div>" +
+            "<div><span>Latency</span><strong>" + card.latency_ms + " ms</strong></div>" +
+            "</div>" +
+            '<div class="eval-section">' +
+            '<div class="eval-subhead">CLUSTER QUALITY METRICS</div>' +
+            '<div class="metric-row cols-auto">' +
+            '<div class="metric-tile"><span>' + escapeHtml(silLabel) + "</span><strong>" + numStr(q.silhouette, 4) + "</strong></div>" +
+            '<div class="metric-tile"><span>DAVIES–BOULDIN</span><strong>' + numStr(q.davies_bouldin, 4) + "</strong></div>" +
+            '<div class="metric-tile"><span>CALINSKI–HAR.</span><strong>' + (q.calinski_harabasz !== null && q.calinski_harabasz !== undefined ? q.calinski_harabasz.toLocaleString() : "—") + "</strong></div>" +
+            '<div class="metric-tile"><span>MAX SHARE</span><strong>' + (card.max_cluster_pct !== null && card.max_cluster_pct !== undefined ? numStr(card.max_cluster_pct, 1) + "%" : "—") + "</strong></div>" +
+            '<div class="metric-tile"><span>MIN SHARE</span><strong>' + (card.min_cluster_pct !== null && card.min_cluster_pct !== undefined ? numStr(card.min_cluster_pct, 1) + "%" : "—") + "</strong></div>" +
+            "</div>" +
+            "</div>" +
+            renderCluProfileTable(card.cluster_profiles, card.profile_columns) +
+            "</div>"
+        );
+    }
+
+    const hasCancelRef = (data.preview || []).some(function (r) { return r.is_canceled_ref !== undefined; });
+    const rowsHtml = (data.preview || [])
+        .map(function (r) {
+            const bCell = r.baseline_pred !== undefined
+                ? '<span class="cluster-chip" style="border-color:' + clusterColor(r.baseline_pred) + ";color:" + clusterColor(r.baseline_pred) + ';"><span class="cluster-dot" style="background:' + clusterColor(r.baseline_pred) + ';"></span>C' + r.baseline_pred + "</span>"
+                : "—";
+            const tCell = r.tuned_pred !== undefined
+                ? '<span class="cluster-chip" style="border-color:' + clusterColor(r.tuned_pred) + ";color:" + clusterColor(r.tuned_pred) + ';"><span class="cluster-dot" style="background:' + clusterColor(r.tuned_pred) + ';"></span>C' + r.tuned_pred + "</span>"
+                : "—";
+            return (
+                "<tr>" +
+                "<td>" + r.row + "</td>" +
+                (hasCancelRef ? "<td>" + (r.is_canceled_ref !== undefined ? r.is_canceled_ref : "—") + "</td>" : "") +
+                "<td>" + bCell + "</td>" +
+                "<td>" + numStr(r.baseline_dist, 4) + "</td>" +
+                "<td>" + tCell + "</td>" +
+                "<td>" + numStr(r.tuned_dist, 4) + "</td>" +
+                "</tr>"
+            );
+        })
+        .join("");
+
+    const headerHtml =
+        "<tr>" +
+        "<th>Row</th>" +
+        (hasCancelRef ? "<th>IsCanceled (Ref)</th>" : "") +
+        "<th>" + escapeHtml(leftLabel) + " Cluster</th>" +
+        "<th>" + escapeHtml(leftLabel) + " Dist</th>" +
+        "<th>" + escapeHtml(rightLabel) + " Cluster</th>" +
+        "<th>" + escapeHtml(rightLabel) + " Dist</th>" +
+        "</tr>";
+
+    const stem = data.filename ? data.filename.replace(/\.csv$/i, "") : "batch";
+    return (
+        '<div class="compare-banner">' +
+        '<div class="banner-left">' + pairHtml +
+        '<span class="delta-text">' + escapeHtml(data.filename || "uploaded.csv") + "  •  " + data.total_rows.toLocaleString() + " rows</span>" +
+        "</div>" + dlHtml +
+        "</div>" +
+        renderDeltaStrip(data.metric_deltas, CLU_DELTA_SPECS, leftLabel, rightLabel) +
+        '<div class="compare-grid">' +
+        _cluCard(leftLabel, false, data.baseline) +
+        _cluCard(rightLabel, true, data.tuned) +
+        "</div>" +
+        renderInputSummaryNote(data.input_summary) +
+        renderPlotPanel(data.eval_plot_base64, "2D PCA CLUSTER PROJECTION & CENTROIDS", stem + "_clusters_pca2d.png") +
+        renderPlotPanel(data.cluster_diag_plot_base64, "CLUSTER SIZE DISTRIBUTION & CROSS-TAB OVERLAP HEATMAP", stem + "_clusters_overlap.png") +
+        '<div class="compare-table-wrap">' +
+        '<div class="table-caption">Previewing first ' + (data.preview ? data.preview.length : 0) + " of " + data.total_rows.toLocaleString() + " rows (ARI/NMI measure grouping agreement independently of arbitrary cluster IDs)</div>" +
+        '<table class="compare-table"><thead>' + headerHtml + "</thead><tbody>" + rowsHtml + "</tbody></table>" +
+        "</div>"
+    );
+}
+
+function renderCsvComparison(data) {
+    if (data.task === "regression") return renderRegCsvComparison(data);
+    if (data.task === "clustering") return renderCluCsvComparison(data);
+    return renderClsCsvComparison(data);
+}
+
+// ---------------------------------------------------------------------------
+// Shared Model Page Renderer (Classification / Regression / Clustering)
+// ---------------------------------------------------------------------------
 function renderModelPage(task) {
     document.body.classList.remove("eda-active");
     const meta = TASK_META[task];
@@ -706,7 +1050,7 @@ function renderModelPage(task) {
 
         '<div class="content-card">' +
         '<div class="card-label">BATCH PREDICTION (CSV)</div>' +
-        '<p class="card-hint">Upload any CSV containing the required columns (extra/leaky columns are ignored automatically; if IsCanceled is present, full evaluation metrics, confusion matrices, and ROC/PR curves are computed).</p>' +
+        '<p class="card-hint">' + escapeHtml(meta.csvHint) + "</p>" +
         '<form id="csv-form" class="csv-row">' +
         '<input type="file" id="csv-file" accept=".csv" class="doom-input" required />' +
         '<button type="submit" id="csv-btn" class="doom-btn secondary">Upload &amp; Compare</button>' +
@@ -749,8 +1093,8 @@ function renderModelPage(task) {
 
         if (chosen.baseline || chosen.tuned) {
             statusPills.innerHTML =
-                renderVariantStatusPill(leftLabel, chosen.baseline) +
-                renderVariantStatusPill(rightLabel, chosen.tuned);
+                renderVariantStatusPill(leftLabel, chosen.baseline, task) +
+                renderVariantStatusPill(rightLabel, chosen.tuned, task);
         }
 
         if (chosen.expected_cols && chosen.expected_cols.length) {
@@ -758,7 +1102,8 @@ function renderModelPage(task) {
             tableWrap.innerHTML = renderFeatureTable(activeCols, savedInputValues);
             manualHint.textContent =
                 "Showing " + activeCols.length + " active features detected for " + chosen.display_name +
-                " (scroll horizontally to view all; engineered features are computed inside the pipeline).";
+                (chosen.target_col && task === "regression" ? " • Target: " + chosen.target_col : "") +
+                " (scroll horizontally to view all; preprocessing runs inside each pipeline).";
         }
     }
 
@@ -856,7 +1201,12 @@ function renderModelPage(task) {
         csvBtn.disabled = true;
         csvBtn.textContent = "Running CSV...";
         resultBox.style.display = "block";
-        resultBox.innerHTML = '<div class="summary-footnote">Uploading CSV and evaluating predictions vs actual labels...</div>';
+        resultBox.innerHTML =
+            '<div class="summary-footnote">' +
+            (task === "clustering"
+                ? "Uploading CSV, assigning clusters, computing Silhouette/ARI/NMI, and drawing 2D PCA maps..."
+                : "Uploading CSV and evaluating predictions vs actual values...") +
+            "</div>";
 
         try {
             const res = await fetch(API_BASE + "/predict-csv/" + task, {
@@ -878,6 +1228,9 @@ function renderModelPage(task) {
     });
 }
 
+// ---------------------------------------------------------------------------
+// EDA View
+// ---------------------------------------------------------------------------
 function buildGroupedOptions(numericCols, categoricalCols, defaultVal) {
     let html = "";
     if (numericCols.length > 0) {

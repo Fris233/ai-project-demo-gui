@@ -15,36 +15,55 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 import seaborn as sns
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sklearn.compose import ColumnTransformer
+from sklearn.decomposition import PCA
 from sklearn.metrics import (
     accuracy_score,
+    adjusted_rand_score,
     average_precision_score,
     balanced_accuracy_score,
+    calinski_harabasz_score,
     confusion_matrix,
+    davies_bouldin_score,
     f1_score,
     log_loss,
+    mean_absolute_error,
+    mean_squared_error,
+    median_absolute_error,
+    normalized_mutual_info_score,
     precision_recall_curve,
     precision_score,
+    r2_score,
     recall_score,
     roc_auc_score,
     roc_curve,
+    silhouette_score,
 )
+from sklearn.metrics.pairwise import euclidean_distances
 from sklearn.pipeline import Pipeline
 
 # ---------------------------------------------------------------------------
-# Import paths so joblib can unpickle TunableTorchMLPClassifier + build_CX9
+# Import paths so joblib can unpickle custom wrappers (e.g. Torch MLP, CX9)
 # ---------------------------------------------------------------------------
 BACKEND_DIR = Path(__file__).parent
 PYCHARM_PROJECT_ROOT = Path("/home/fris/PycharmProjects/ML-Project")
 HAKIM_DIR = PYCHARM_PROJECT_ROOT / "Hakim_Classification"
 HAKIM_MODELS_DIR = HAKIM_DIR / "Models"
 
-for _p in (BACKEND_DIR, PYCHARM_PROJECT_ROOT, HAKIM_DIR, HAKIM_MODELS_DIR):
+for _p in (
+        BACKEND_DIR,
+        BACKEND_DIR / "Regression",
+        BACKEND_DIR / "Clustering",
+        PYCHARM_PROJECT_ROOT,
+        HAKIM_DIR,
+        HAKIM_MODELS_DIR,
+):
     _ps = str(_p)
     if _p.exists() and _ps not in sys.path:
         sys.path.insert(0, _ps)
@@ -52,7 +71,7 @@ for _p in (BACKEND_DIR, PYCHARM_PROJECT_ROOT, HAKIM_DIR, HAKIM_MODELS_DIR):
 MODEL_FALLBACK_DIRS = [
     BACKEND_DIR / "models",
     HAKIM_MODELS_DIR,
-]
+    ]
 
 # ---------------------------------------------------------------------------
 # App & dataset setup
@@ -78,6 +97,7 @@ GRID_COLOR = "#2d3b2d"
 ACCENT = "#a6d36a"
 ACCENT_DARK = "#5f8c3d"
 METAL = "#b9beb5"
+CORAL = "#e07a5f"
 ID_LIKE_COLS = {"agent", "company"}
 
 DOOM_HEATMAP_CMAP = LinearSegmentedColormap.from_list(
@@ -85,8 +105,19 @@ DOOM_HEATMAP_CMAP = LinearSegmentedColormap.from_list(
     ["#355c69", "#151f18", "#4e7535", "#a6d36a"],
 )
 
+DOOM_COUNT_CMAP = LinearSegmentedColormap.from_list(
+    "doom_counts",
+    ["#0e1510", "#213622", "#4e7535", "#a6d36a"],
+)
+
+DOOM_CLUSTER_COLORS = [
+    "#a6d36a", "#5ea8c9", "#e07a5f", "#d9a959", "#b28cd9",
+    "#6cd4b0", "#e691b8", "#9eb4cb", "#dce374", "#f0995b",
+    "#7ca2f2", "#d97575",
+]
+
 # ---------------------------------------------------------------------------
-# Default feature schema & model registry (all 12 Classification .joblib files)
+# Default feature schemas & model registry
 # ---------------------------------------------------------------------------
 CLASSIFICATION_NUM_COLS = [
     "LeadTime", "ArrivalDateYear", "ArrivalDateWeekNumber", "ArrivalDateDayOfMonth",
@@ -101,17 +132,23 @@ CLASSIFICATION_CAT_COLS = [
     "ReservedRoomType", "AssignedRoomType", "DepositType", "Agent", "CustomerType",
 ]
 
+REGRESSION_NUM_COLS = [c for c in CLASSIFICATION_NUM_COLS if c != "ADR"]
+REGRESSION_CAT_COLS = list(CLASSIFICATION_CAT_COLS)
+
+CLUSTERING_NUM_COLS = list(CLASSIFICATION_NUM_COLS)
+CLUSTERING_CAT_COLS = list(CLASSIFICATION_CAT_COLS)
+
 LEGACY_COLUMN_ALIASES = {
     "RequiredCardParkingSpaces": "RequiredCarParkingSpaces",
 }
 
 
 def _cls_spec(
-    display_name: str,
-    left_file: str,
-    right_file: str,
-    left_label: str = "Baseline",
-    right_label: str = "Tuned",
+        display_name: str,
+        left_file: str,
+        right_file: str,
+        left_label: str = "Baseline",
+        right_label: str = "Tuned",
 ) -> Dict[str, Any]:
     return {
         "display_name": display_name,
@@ -124,6 +161,45 @@ def _cls_spec(
         "target_col": "IsCanceled",
         "positive_label": "Canceled",
         "negative_label": "Not Canceled",
+    }
+
+
+def _reg_spec(
+        display_name: str,
+        left_file: str,
+        right_file: str,
+        left_label: str = "Baseline",
+        right_label: str = "Tuned",
+        target_col: str = "ADR",
+) -> Dict[str, Any]:
+    return {
+        "display_name": display_name,
+        "left_label": left_label,
+        "right_label": right_label,
+        "baseline_file": left_file,
+        "tuned_file": right_file,
+        "num_cols": REGRESSION_NUM_COLS,
+        "cat_cols": REGRESSION_CAT_COLS,
+        "target_col": target_col,
+    }
+
+
+def _clu_spec(
+        display_name: str,
+        left_file: str,
+        right_file: str,
+        left_label: str = "Deduplicated",
+        right_label: str = "With Duplicates",
+) -> Dict[str, Any]:
+    return {
+        "display_name": display_name,
+        "left_label": left_label,
+        "right_label": right_label,
+        "baseline_file": left_file,
+        "tuned_file": right_file,
+        "num_cols": CLUSTERING_NUM_COLS,
+        "cat_cols": CLUSTERING_CAT_COLS,
+        "target_col": None,
     }
 
 
@@ -165,9 +241,47 @@ MODEL_SPECS: Dict[str, Dict[str, Dict[str, Any]]] = {
             left_label="Unscaled",
             right_label="Scaled",
         ),
+        "lr_vs_nn_base_no_pca": _cls_spec(
+            "Baseline — No PCA",
+            "Classification/Logestic_Regression/Logistic_Regression_Scaling_True_NONE.joblib",
+            "Classification/Neural_Network/baseline_neural_network_CX9.joblib",
+            left_label="LR Scaled NONE",
+            right_label="NN CX9",
+        ),
+        "lr_vs_nn_base_pca": _cls_spec(
+            "Baseline — PCA",
+            "Classification/Logestic_Regression/Logistic_Regression_Scaling_True_PCA.joblib",
+            "Classification/Neural_Network/baseline_neural_network_CX9_PCA.joblib",
+            left_label="LR Scaled PCA",
+            right_label="NN CX9 PCA",
+        ),
     },
-    "regression": {},
-    "clustering": {},
+    "regression": {
+        "nn_regression": _reg_spec(
+            "Neural Network Regression",
+            "Regression/nnregresbaseline.joblib",
+            "Regression/nnregrestuned.joblib",
+        ),
+        "svr_regression": _reg_spec(
+            "SVR",
+            "Regression/svrbaseline.joblib",
+            "Regression/svrtuned.joblib",
+        ),
+        "xgboost_regression": _reg_spec(
+            "XGBoost",
+            "Regression/xgboostbaseline.joblib",
+            "Regression/xgboosttuned.joblib",
+        ),
+    },
+    "clustering": {
+        "kmeans_dedup_vs_dup": _clu_spec(
+            "Best K-Means",
+            "Clustering/best_kmeans_deduplicated.joblib",
+            "Clustering/best_kmeans_with_duplicates.joblib",
+            left_label="Deduplicated",
+            right_label="With Duplicates",
+        ),
+    },
 }
 
 LOADED_MODELS: Dict[str, Dict[str, Dict[str, Any]]] = {
@@ -210,21 +324,97 @@ def _extract_threshold(obj: Any, extra_threshold: Optional[float] = None) -> Opt
     return None
 
 
-def _inspect_variant_schema(
-    pipe: Any,
-    fallback_num: List[str],
-    fallback_cat: List[str],
-) -> Tuple[List[str], List[str]]:
-    expected: Optional[List[str]] = None
+def _extract_cluster_estimator(pipe: Any) -> Optional[Any]:
+    est = pipe.steps[-1][1] if isinstance(pipe, Pipeline) and pipe.steps else pipe
+    if hasattr(est, "cluster_centers_") or hasattr(est, "n_clusters"):
+        return est
+    return None
 
-    if hasattr(pipe, "feature_names_in_"):
-        expected = [str(c) for c in pipe.feature_names_in_]
-    elif isinstance(pipe, Pipeline) and pipe.steps and hasattr(pipe.steps[0][1], "feature_names_in_"):
-        expected = [str(c) for c in pipe.steps[0][1].feature_names_in_]
+
+def _unwrap_loaded_artifact(loaded: Any) -> Tuple[Any, Optional[float], List[Any], Dict[str, Any]]:
+    """Support plain estimators, sklearn Pipelines, and dict bundles."""
+    extra_threshold = None
+    preprocessors: List[Any] = []
+    meta: Dict[str, Any] = {}
+    pipe = loaded
+
+    if not hasattr(loaded, "predict") and isinstance(loaded, dict):
+        extra_threshold = loaded.get("threshold")
+        for tk in ("target_col", "target", "y_col", "target_name"):
+            if isinstance(loaded.get(tk), str) and loaded[tk].strip():
+                meta["target_col"] = loaded[tk].strip()
+                break
+        for fk in ("feature_names", "features", "feature_cols", "columns", "input_cols"):
+            val = loaded.get(fk)
+            if isinstance(val, (list, tuple, np.ndarray, pd.Index)) and len(val) > 0:
+                meta["feature_names"] = [str(c) for c in val]
+                break
+
+        found_key = None
+        for k in ("pipeline", "model", "estimator", "classifier", "regressor", "kmeans", "clusterer"):
+            if k in loaded and hasattr(loaded[k], "predict"):
+                pipe = loaded[k]
+                found_key = k
+                break
+
+        # Collect standalone preprocessors only when the chosen model is not already a full Pipeline
+        if not isinstance(pipe, Pipeline):
+            for pk in ("preprocessor", "transformer", "imputer", "encoder", "scaler", "normalizer", "pca", "reducer"):
+                step = loaded.get(pk)
+                if pk != found_key and step is not None and hasattr(step, "transform"):
+                    preprocessors.append(step)
+
+    return pipe, extra_threshold, preprocessors, meta
+
+
+def _infer_target_col(
+        task: str,
+        meta: Dict[str, Any],
+        default_target: Optional[str],
+        expected_cols: List[str],
+) -> Optional[str]:
+    if task != "regression":
+        return default_target
+    if meta.get("target_col"):
+        return meta["target_col"]
+    exp_set = set(expected_cols)
+    if default_target and default_target not in exp_set and default_target in df.columns:
+        return default_target
+    for candidate in ("ADR", "LeadTime", "StaysInWeekNights", "TotalOfSpecialRequests"):
+        if candidate in df.columns and candidate not in exp_set:
+            return candidate
+    return default_target
+
+
+def _inspect_variant_schema(
+        pipe: Any,
+        preprocessors: List[Any],
+        meta: Dict[str, Any],
+        fallback_num: List[str],
+        fallback_cat: List[str],
+) -> Tuple[List[str], List[str]]:
+    expected: Optional[List[str]] = meta.get("feature_names")
+
+    if not expected:
+        if hasattr(pipe, "feature_names_in_"):
+            expected = [str(c) for c in pipe.feature_names_in_]
+        elif isinstance(pipe, Pipeline) and pipe.steps and hasattr(pipe.steps[0][1], "feature_names_in_"):
+            expected = [str(c) for c in pipe.steps[0][1].feature_names_in_]
+        else:
+            for p in preprocessors:
+                if hasattr(p, "feature_names_in_"):
+                    expected = [str(c) for c in p.feature_names_in_]
+                    break
 
     ct_num_set = set()
     ct_cat_set = set()
     ct = _find_column_transformer(pipe)
+    if ct is None:
+        for p in preprocessors:
+            ct = _find_column_transformer(p)
+            if ct is not None:
+                break
+
     if ct is not None and hasattr(ct, "transformers_"):
         for name, _, cols in ct.transformers_:
             if not isinstance(cols, (list, tuple, np.ndarray, pd.Index)):
@@ -279,7 +469,7 @@ def resolve_model_path(rel_path: str) -> Optional[Path]:
     return None
 
 
-def load_variant(rel_path: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, Any]:
     display_file = Path(rel_path).name
     path = resolve_model_path(rel_path)
     if path is None:
@@ -290,51 +480,90 @@ def load_variant(rel_path: str, spec: Dict[str, Any]) -> Dict[str, Any]:
             "file": display_file,
             "path": None,
             "pipe": None,
+            "preprocessors": [],
             "threshold": None,
+            "target_col": spec.get("target_col"),
+            "n_clusters": None,
+            "train_inertia": None,
             "num_cols": list(spec["num_cols"]),
             "cat_cols": list(spec["cat_cols"]),
             "error": f"File '{display_file}' not found. Searched: {searched}",
         }
     try:
         loaded = joblib.load(path)
-        extra_threshold = None
-        pipe = loaded
+        pipe, extra_threshold, preprocessors, meta = _unwrap_loaded_artifact(loaded)
+        threshold = _extract_threshold(pipe, extra_threshold) if task == "classification" else None
+        num_cols, cat_cols = _inspect_variant_schema(
+            pipe, preprocessors, meta, spec["num_cols"], spec["cat_cols"]
+        )
+        expected_cols = _merge_unique(num_cols, cat_cols)
+        target_col = _infer_target_col(task, meta, spec.get("target_col"), expected_cols)
 
-        if not hasattr(loaded, "predict") and isinstance(loaded, dict):
-            extra_threshold = loaded.get("threshold")
-            for k in ("pipeline", "model", "estimator", "classifier"):
-                if k in loaded and hasattr(loaded[k], "predict"):
-                    pipe = loaded[k]
-                    break
+        n_clusters = None
+        train_inertia = None
+        if task == "clustering":
+            c_est = _extract_cluster_estimator(pipe)
+            if c_est is not None:
+                if hasattr(c_est, "n_clusters"):
+                    n_clusters = int(c_est.n_clusters)
+                elif hasattr(c_est, "cluster_centers_"):
+                    n_clusters = int(c_est.cluster_centers_.shape[0])
+                if hasattr(c_est, "inertia_") and c_est.inertia_ is not None:
+                    train_inertia = clean_float(c_est.inertia_)
 
-        threshold = _extract_threshold(pipe, extra_threshold)
-        num_cols, cat_cols = _inspect_variant_schema(pipe, spec["num_cols"], spec["cat_cols"])
         size_mb = path.stat().st_size / (1024 * 1024)
-        thr_str = f"thr={threshold:.2f}" if threshold is not None else "thr=default"
-        print(f"  [OK] {display_file} ({size_mb:.2f} MB | {len(num_cols) + len(cat_cols)} cols | {thr_str})")
+        extra_info = ""
+        if task == "classification":
+            extra_info = f"thr={threshold:.2f}" if threshold is not None else "thr=default"
+        elif task == "regression":
+            extra_info = f"target={target_col or '?'}"
+        elif task == "clustering":
+            extra_info = f"K={n_clusters if n_clusters is not None else '?'}"
+
+        print(f"  [OK] [{task}] {display_file} ({size_mb:.2f} MB | {len(expected_cols)} cols | {extra_info})")
 
         return {
             "available": True,
             "file": display_file,
             "path": str(path),
             "pipe": pipe,
+            "preprocessors": preprocessors,
             "threshold": threshold,
+            "target_col": target_col,
+            "n_clusters": n_clusters,
+            "train_inertia": train_inertia,
             "num_cols": num_cols,
             "cat_cols": cat_cols,
             "error": None,
         }
     except Exception as e:
-        print(f"  [ERR] {display_file}: {type(e).__name__}: {e}")
+        print(f"  [ERR] [{task}] {display_file}: {type(e).__name__}: {e}")
         return {
             "available": False,
             "file": display_file,
             "path": str(path),
             "pipe": None,
+            "preprocessors": [],
             "threshold": None,
+            "target_col": spec.get("target_col"),
+            "n_clusters": None,
+            "train_inertia": None,
             "num_cols": list(spec["num_cols"]),
             "cat_cols": list(spec["cat_cols"]),
             "error": f"{type(e).__name__}: {e}",
         }
+
+
+def clean_float(val: Any) -> Optional[float]:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(f) or math.isinf(f):
+        return None
+    return f
 
 
 def load_all_models() -> None:
@@ -342,33 +571,36 @@ def load_all_models() -> None:
     for task, models in MODEL_SPECS.items():
         LOADED_MODELS[task] = {}
         for model_key, spec in models.items():
-            base_entry = load_variant(spec["baseline_file"], spec)
-            tuned_entry = load_variant(spec["tuned_file"], spec)
+            base_entry = load_variant(task, spec["baseline_file"], spec)
+            tuned_entry = load_variant(task, spec["tuned_file"], spec)
             union_num = _merge_unique(base_entry["num_cols"], tuned_entry["num_cols"])
             union_cat = _merge_unique(base_entry["cat_cols"], tuned_entry["cat_cols"])
+            resolved_target = (
+                    base_entry.get("target_col")
+                    or tuned_entry.get("target_col")
+                    or spec.get("target_col")
+            )
             LOADED_MODELS[task][model_key] = {
                 "spec": spec,
                 "baseline": base_entry,
                 "tuned": tuned_entry,
                 "num_cols": union_num,
                 "cat_cols": union_cat,
+                "target_col": resolved_target,
             }
     print("Model load pass complete.\n")
 
 
-load_all_models()
-
-
 # ---------------------------------------------------------------------------
-# Smart DataFrame & dtype alignment helpers
+# DataFrame & dtype alignment helpers
 # ---------------------------------------------------------------------------
-def clean_float(val: Any) -> Optional[float]:
-    if val is None:
-        return None
-    f = float(val)
-    if math.isnan(f) or math.isinf(f):
-        return None
-    return f
+def is_numeric_feature(col: str) -> bool:
+    series = df[col]
+    return (
+            pd.api.types.is_numeric_dtype(series)
+            and not pd.api.types.is_bool_dtype(series)
+            and col.lower() not in ID_LIKE_COLS
+    )
 
 
 def read_uploaded_csv(raw_bytes: bytes) -> pd.DataFrame:
@@ -379,10 +611,10 @@ def read_uploaded_csv(raw_bytes: bytes) -> pd.DataFrame:
 
 
 def prepare_dataframe(
-    raw_df: pd.DataFrame,
-    num_cols: List[str],
-    cat_cols: List[str],
-    target_col: Optional[str] = None,
+        raw_df: pd.DataFrame,
+        num_cols: List[str],
+        cat_cols: List[str],
+        target_col: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, Any], Optional[pd.Series]]:
     work = raw_df.copy()
     work.columns = [str(c).strip() for c in work.columns]
@@ -420,10 +652,10 @@ def prepare_dataframe(
         X[c] = X[c].apply(
             lambda v: np.nan
             if (
-                v is None
-                or (isinstance(v, float) and math.isnan(v))
-                or str(v).strip() == ""
-                or str(v).strip().upper() in ("NULL", "NONE", "NAN")
+                    v is None
+                    or (isinstance(v, float) and math.isnan(v))
+                    or str(v).strip() == ""
+                    or str(v).strip().upper() in ("NULL", "NONE", "NAN")
             )
             else v
         )
@@ -438,11 +670,16 @@ def prepare_dataframe(
     return X, summary, y_true
 
 
-def align_categorical_dtypes(X: pd.DataFrame, pipe: Any) -> pd.DataFrame:
+def align_categorical_dtypes(X: pd.DataFrame, pipe: Any, preprocessors: List[Any]) -> pd.DataFrame:
     """Match fitted OneHotEncoder categories (e.g. '9' vs '9.0' vs numeric) at any nesting depth."""
     out = X.copy()
     try:
         ct = _find_column_transformer(pipe)
+        if ct is None:
+            for p in preprocessors:
+                ct = _find_column_transformer(p)
+                if ct is not None:
+                    break
         if ct is None or not hasattr(ct, "named_transformers_"):
             return out
 
@@ -529,10 +766,62 @@ def _positive_class_index(pipe: Any) -> int:
     return 1
 
 
+def _to_dense_array(mat: Any, dtype: Any = float) -> np.ndarray:
+    if sp.issparse(mat):
+        return mat.toarray().astype(dtype, copy=False)
+    return np.asarray(mat, dtype=dtype)
+
+
+def _apply_external_preprocessors(preprocessors: List[Any], X_aligned: pd.DataFrame) -> Any:
+    cur: Any = X_aligned
+    for p in preprocessors:
+        cur = p.transform(cur)
+    return cur
+
+
+def _extract_feature_space(pipe: Any, preprocessors: List[Any], X_aligned: pd.DataFrame) -> Optional[Any]:
+    try:
+        if isinstance(pipe, Pipeline) and len(pipe.steps) > 1:
+            return pipe[:-1].transform(X_aligned)
+        if preprocessors:
+            return _apply_external_preprocessors(preprocessors, X_aligned)
+        return X_aligned.to_numpy(dtype=float)
+    except Exception:
+        return None
+
+
+def _compute_centroid_distances(
+        pipe: Any,
+        Z: Optional[Any],
+        X_model_input: Any,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """Return (distances matrix [n_samples, K], cluster_centers array [K, d])."""
+    c_est = _extract_cluster_estimator(pipe)
+    centers = None
+    if c_est is not None and hasattr(c_est, "cluster_centers_"):
+        centers = _to_dense_array(c_est.cluster_centers_, dtype=float)
+        if Z is not None:
+            try:
+                if Z.shape[1] == centers.shape[1]:
+                    if sp.issparse(Z):
+                        return euclidean_distances(Z, centers), centers
+                    return euclidean_distances(np.asarray(Z, dtype=float), centers), centers
+            except Exception:
+                pass
+    try:
+        if hasattr(pipe, "transform"):
+            dists = _to_dense_array(pipe.transform(X_model_input), dtype=float)
+            if dists.ndim == 2 and (centers is None or dists.shape[1] == centers.shape[0]):
+                return dists, centers
+    except Exception:
+        pass
+    return None, centers
+
+
 def run_variant_inference(
-    task: str,
-    entry: Dict[str, Any],
-    X: pd.DataFrame,
+        task: str,
+        entry: Dict[str, Any],
+        X: pd.DataFrame,
 ) -> Dict[str, Any]:
     if not entry["available"] or entry["pipe"] is None:
         return {
@@ -542,46 +831,93 @@ def run_variant_inference(
         }
 
     pipe = entry["pipe"]
+    preprocessors = entry.get("preprocessors") or []
     variant_cols = _merge_unique(entry["num_cols"], entry["cat_cols"])
     X_slice = X[[c for c in variant_cols if c in X.columns]].copy()
-    X_aligned = align_categorical_dtypes(X_slice, pipe)
+    X_aligned = align_categorical_dtypes(X_slice, pipe, preprocessors)
 
-    t0 = time.perf_counter()
-    if task == "classification":
-        threshold = entry["threshold"] if entry["threshold"] is not None else 0.5
-        if hasattr(pipe, "predict_proba"):
-            pos_idx = _positive_class_index(pipe)
-            probs_pos = np.asarray(pipe.predict_proba(X_aligned)[:, pos_idx], dtype=float)
-            preds = (probs_pos >= threshold).astype(int)
-        else:
-            preds = np.asarray(pipe.predict(X_aligned)).astype(int)
-            probs_pos = None
+    try:
+        t0 = time.perf_counter()
+        if task == "classification":
+            threshold = entry["threshold"] if entry["threshold"] is not None else 0.5
+            X_in = _apply_external_preprocessors(preprocessors, X_aligned) if preprocessors else X_aligned
+            if hasattr(pipe, "predict_proba"):
+                pos_idx = _positive_class_index(pipe)
+                probs_pos = np.asarray(pipe.predict_proba(X_in)[:, pos_idx], dtype=float)
+                preds = (probs_pos >= threshold).astype(int)
+            else:
+                preds = np.asarray(pipe.predict(X_in)).astype(int)
+                probs_pos = None
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return {
+                "available": True,
+                "file": entry["file"],
+                "threshold": threshold,
+                "preds": preds,
+                "probs": probs_pos,
+                "latency_ms": latency_ms,
+            }
+
+        if task == "regression":
+            X_in = _apply_external_preprocessors(preprocessors, X_aligned) if preprocessors else X_aligned
+            preds = np.asarray(pipe.predict(X_in), dtype=float).reshape(-1)
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return {
+                "available": True,
+                "file": entry["file"],
+                "target_col": entry.get("target_col"),
+                "preds": preds,
+                "probs": None,
+                "latency_ms": latency_ms,
+            }
+
+        # Clustering
+        Z = _extract_feature_space(pipe, preprocessors, X_aligned)
+        X_in = _apply_external_preprocessors(preprocessors, X_aligned) if preprocessors else X_aligned
+        preds = np.asarray(pipe.predict(X_in)).reshape(-1).astype(int)
+        dists, centers = _compute_centroid_distances(pipe, Z, X_in)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+        n_clusters = entry.get("n_clusters")
+        if n_clusters is None:
+            if dists is not None:
+                n_clusters = int(dists.shape[1])
+            elif len(preds) > 0:
+                n_clusters = int(np.max(preds)) + 1
+
+        assigned_dist = None
+        if dists is not None and len(preds) == dists.shape[0]:
+            safe_idx = np.clip(preds, 0, dists.shape[1] - 1)
+            assigned_dist = dists[np.arange(len(preds)), safe_idx]
+
         return {
             "available": True,
             "file": entry["file"],
-            "threshold": threshold,
+            "n_clusters": n_clusters,
+            "train_inertia": entry.get("train_inertia"),
             "preds": preds,
-            "probs": probs_pos,
+            "probs": None,
+            "Z": Z,
+            "centers": centers,
+            "dists": dists,
+            "assigned_dist": assigned_dist,
             "latency_ms": latency_ms,
         }
-
-    preds = np.asarray(pipe.predict(X_aligned))
-    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    return {
-        "available": True,
-        "file": entry["file"],
-        "threshold": None,
-        "preds": preds,
-        "probs": None,
-        "latency_ms": latency_ms,
-    }
+    except Exception as e:
+        return {
+            "available": False,
+            "file": entry["file"],
+            "error": f"{type(e).__name__}: {e}",
+        }
 
 
+# ---------------------------------------------------------------------------
+# Metrics builders (Classification, Regression, Clustering)
+# ---------------------------------------------------------------------------
 def compute_classification_metrics(
-    y_true: Optional[pd.Series],
-    preds: np.ndarray,
-    probs: Optional[np.ndarray],
+        y_true: Optional[pd.Series],
+        preds: np.ndarray,
+        probs: Optional[np.ndarray],
 ) -> Optional[Dict[str, Any]]:
     if y_true is None:
         return None
@@ -620,14 +956,203 @@ def compute_classification_metrics(
     return metrics
 
 
-def render_eval_plot(
-    y_true: Optional[pd.Series],
-    base_res: Dict[str, Any],
-    tuned_res: Dict[str, Any],
-    left_label: str,
-    right_label: str,
+def compute_regression_metrics(
+        y_true: Optional[pd.Series],
+        preds: np.ndarray,
+) -> Optional[Dict[str, Any]]:
+    if y_true is None:
+        return None
+    yt_raw = y_true.to_numpy(dtype=float)
+    valid_mask = np.isfinite(yt_raw) & np.isfinite(preds)
+    if valid_mask.sum() == 0:
+        return None
+
+    yt = yt_raw[valid_mask]
+    yp = preds[valid_mask]
+    errors = yp - yt
+    mse = float(mean_squared_error(yt, yp))
+    rmse = float(np.sqrt(mse))
+    mae = float(mean_absolute_error(yt, yp))
+    medae = float(median_absolute_error(yt, yp))
+    max_err = float(np.max(np.abs(errors)))
+    bias = float(np.mean(errors))
+
+    r2 = None
+    if len(yt) >= 2 and float(np.var(yt)) > 1e-12:
+        r2 = round(float(r2_score(yt, yp)), 5)
+
+    nonzero_mask = np.abs(yt) > 1e-6
+    mape = None
+    if nonzero_mask.sum() > 0:
+        mape = round(float(np.mean(np.abs((yt[nonzero_mask] - yp[nonzero_mask]) / yt[nonzero_mask])) * 100.0), 3)
+
+    return {
+        "evaluated_rows": int(valid_mask.sum()),
+        "mae": round(mae, 5),
+        "rmse": round(rmse, 5),
+        "mse": round(mse, 5),
+        "r2": r2,
+        "medae": round(medae, 5),
+        "mape_pct": mape,
+        "max_error": round(max_err, 5),
+        "bias": round(bias, 5),
+    }
+
+
+def compute_clustering_quality(
+        Z: Optional[Any],
+        labels: np.ndarray,
+) -> Dict[str, Any]:
+    out: Dict[str, Any] = {
+        "silhouette": None,
+        "silhouette_sample_size": None,
+        "davies_bouldin": None,
+        "calinski_harabasz": None,
+        "eval_sample_size": None,
+    }
+    if Z is None or len(labels) < 3:
+        return out
+
+    n = len(labels)
+    rng = np.random.default_rng(42)
+
+    # Check finite rows only when dense
+    if not sp.issparse(Z):
+        Z_arr = np.asarray(Z, dtype=float)
+        finite_mask = np.isfinite(Z_arr).all(axis=1)
+        if finite_mask.sum() < 3:
+            return out
+        Z_arr = Z_arr[finite_mask]
+        lbl_arr = labels[finite_mask]
+        n = len(lbl_arr)
+    else:
+        Z_arr = Z
+        lbl_arr = labels
+
+    if len(np.unique(lbl_arr)) < 2:
+        return out
+
+    # Silhouette (O(n^2)) — cap at 5,000 rows for responsiveness
+    sil_n = min(n, 5000)
+    try:
+        idx_sil = rng.choice(n, size=sil_n, replace=False) if n > sil_n else np.arange(n)
+        lbl_sil = lbl_arr[idx_sil]
+        if 2 <= len(np.unique(lbl_sil)) < len(lbl_sil):
+            Z_sil = _to_dense_array(Z_arr[idx_sil], dtype=float)
+            if np.isfinite(Z_sil).all():
+                out["silhouette"] = round(float(silhouette_score(Z_sil, lbl_sil)), 5)
+                out["silhouette_sample_size"] = int(len(lbl_sil))
+    except Exception:
+        pass
+
+    # Davies-Bouldin & Calinski-Harabasz — cap dense conversion at 20,000 rows if sparse
+    fast_n = min(n, 20000) if sp.issparse(Z_arr) else n
+    try:
+        idx_fast = rng.choice(n, size=fast_n, replace=False) if n > fast_n else np.arange(n)
+        lbl_fast = lbl_arr[idx_fast]
+        if 2 <= len(np.unique(lbl_fast)) < len(lbl_fast):
+            Z_fast = _to_dense_array(Z_arr[idx_fast], dtype=float)
+            if np.isfinite(Z_fast).all():
+                out["davies_bouldin"] = round(float(davies_bouldin_score(Z_fast, lbl_fast)), 5)
+                out["calinski_harabasz"] = round(float(calinski_harabasz_score(Z_fast, lbl_fast)), 2)
+                out["eval_sample_size"] = int(len(lbl_fast))
+    except Exception:
+        pass
+
+    return out
+
+
+def build_cluster_profiles(
+        raw_df: pd.DataFrame,
+        labels: np.ndarray,
+        assigned_dist: Optional[np.ndarray],
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    work = raw_df.copy()
+    work.columns = [str(c).strip() for c in work.columns]
+    total = len(labels)
+
+    candidate_cols = [
+        ("ADR", "ADR"),
+        ("LeadTime", "LeadTime"),
+        ("TotalOfSpecialRequests", "SpecReq"),
+        ("IsCanceled", "Cancel%"),
+    ]
+    active_cols: List[Tuple[str, str]] = []
+    num_series: Dict[str, np.ndarray] = {}
+    for col, short in candidate_cols:
+        if col in work.columns:
+            arr = pd.to_numeric(work[col], errors="coerce").to_numpy(dtype=float)
+            if np.isfinite(arr).any():
+                active_cols.append((col, short))
+                num_series[short] = arr
+
+    profiles = []
+    for cid in sorted(int(c) for c in np.unique(labels)):
+        mask = labels == cid
+        cnt = int(mask.sum())
+        stats: Dict[str, Optional[float]] = {}
+        for _, short in active_cols:
+            vals = num_series[short][mask]
+            vals = vals[np.isfinite(vals)]
+            if len(vals) == 0:
+                stats[short] = None
+            elif short == "Cancel%":
+                stats[short] = round(float(vals.mean() * 100.0), 2)
+            else:
+                stats[short] = round(float(vals.mean()), 2)
+
+        mean_d = None
+        if assigned_dist is not None:
+            dv = assigned_dist[mask]
+            dv = dv[np.isfinite(dv)]
+            if len(dv) > 0:
+                mean_d = round(float(dv.mean()), 4)
+
+        profiles.append({
+            "cluster": cid,
+            "count": cnt,
+            "share_pct": round((cnt / total) * 100.0, 2) if total else 0.0,
+            "mean_dist": mean_d,
+            "stats": stats,
+        })
+
+    return profiles, [short for _, short in active_cols]
+
+
+# ---------------------------------------------------------------------------
+# Plot renderers (Doom dark theme)
+# ---------------------------------------------------------------------------
+def apply_doom_axes_style(ax):
+    ax.set_facecolor(BG_COLOR)
+    ax.tick_params(colors=MUTED_TEXT, labelsize=9)
+    ax.xaxis.label.set_color(TEXT_COLOR)
+    ax.yaxis.label.set_color(TEXT_COLOR)
+    ax.xaxis.label.set_size(10)
+    ax.yaxis.label.set_size(10)
+    ax.title.set_color(TEXT_COLOR)
+    ax.title.set_fontsize(12)
+    ax.title.set_fontweight("bold")
+    sns.despine(ax=ax, top=True, right=True)
+    ax.spines["left"].set_color(GRID_COLOR)
+    ax.spines["bottom"].set_color(GRID_COLOR)
+    ax.grid(True, linestyle="--", linewidth=0.6, color=GRID_COLOR, alpha=0.65)
+    ax.set_axisbelow(True)
+
+
+def _fig_to_b64(fig) -> str:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor=BG_COLOR, dpi=130, bbox_inches="tight", pad_inches=0.2)
+    buf.seek(0)
+    return base64.b64encode(buf.read()).decode("utf-8")
+
+
+def render_classification_eval_plot(
+        y_true: Optional[pd.Series],
+        base_res: Dict[str, Any],
+        tuned_res: Dict[str, Any],
+        left_label: str,
+        right_label: str,
 ) -> Optional[str]:
-    """Render side-by-side ROC and Precision–Recall curves comparing both models vs actual."""
     if y_true is None:
         return None
     valid_mask = y_true.isin([0, 1]).to_numpy()
@@ -639,8 +1164,8 @@ def render_eval_plot(
 
     curves = []
     for label, res, color, ls in (
-        (left_label, base_res, METAL, "--"),
-        (right_label, tuned_res, ACCENT, "-"),
+            (left_label, base_res, METAL, "--"),
+            (right_label, tuned_res, ACCENT, "-"),
     ):
         if res.get("available") and res.get("probs") is not None:
             pv = res["probs"][valid_mask]
@@ -671,13 +1196,7 @@ def render_eval_plot(
         ax_roc.set_ylabel("True Positive Rate")
         ax_roc.set_xlim(-0.01, 1.01)
         ax_roc.set_ylim(-0.01, 1.02)
-        ax_roc.legend(
-            loc="lower right",
-            facecolor="#101812",
-            edgecolor=GRID_COLOR,
-            labelcolor=TEXT_COLOR,
-            fontsize=8.5,
-        )
+        ax_roc.legend(loc="lower right", facecolor="#101812", edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR, fontsize=8.5)
 
         base_rate = float(yt.mean())
         ax_pr.axhline(base_rate, color="#516251", linestyle=":", linewidth=1.2, label=f"Base Rate ({base_rate:.4f})")
@@ -686,21 +1205,305 @@ def render_eval_plot(
         ax_pr.set_ylabel("Precision")
         ax_pr.set_xlim(-0.01, 1.01)
         ax_pr.set_ylim(-0.01, 1.03)
-        ax_pr.legend(
-            loc="best",
-            facecolor="#101812",
-            edgecolor=GRID_COLOR,
-            labelcolor=TEXT_COLOR,
-            fontsize=8.5,
-        )
+        ax_pr.legend(loc="best", facecolor="#101812", edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR, fontsize=8.5)
 
         fig.tight_layout(pad=1.6)
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", facecolor=BG_COLOR, dpi=130, bbox_inches="tight", pad_inches=0.2)
-        buf.seek(0)
-        return base64.b64encode(buf.read()).decode("utf-8")
+        return _fig_to_b64(fig)
     except Exception as e:
-        print(f"  [WARN] Evaluation plot failed: {type(e).__name__}: {e}")
+        print(f"  [WARN] Classification plot failed: {type(e).__name__}: {e}")
+        return None
+    finally:
+        if fig is not None:
+            plt.close(fig)
+
+
+def render_regression_eval_plot(
+        y_true: Optional[pd.Series],
+        base_res: Dict[str, Any],
+        tuned_res: Dict[str, Any],
+        left_label: str,
+        right_label: str,
+        target_col: str,
+) -> Optional[str]:
+    available = [
+        (lbl, res, col)
+        for lbl, res, col in ((left_label, base_res, METAL), (right_label, tuned_res, ACCENT))
+        if res.get("available") and res.get("preds") is not None
+    ]
+    if not available:
+        return None
+
+    rng = np.random.default_rng(42)
+    fig = None
+    try:
+        # Without ground truth, render prediction distributions overlaid
+        if y_true is None or not np.isfinite(y_true.to_numpy(dtype=float)).any():
+            fig, ax = plt.subplots(figsize=(10.4, 4.1), facecolor=BG_COLOR)
+            apply_doom_axes_style(ax)
+            for lbl, res, col in available:
+                pv = res["preds"]
+                pv = pv[np.isfinite(pv)]
+                if len(pv) > 0:
+                    ax.hist(pv, bins=40, alpha=0.45, color=col, edgecolor=BG_COLOR, density=True, label=f"{lbl} (mean={pv.mean():.2f})")
+            ax.set_title(f"Predicted {target_col} Distribution")
+            ax.set_xlabel(f"Predicted {target_col}")
+            ax.set_ylabel("Density")
+            ax.legend(loc="best", facecolor="#101812", edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR, fontsize=9)
+            fig.tight_layout(pad=1.4)
+            return _fig_to_b64(fig)
+
+        yt_all = y_true.to_numpy(dtype=float)
+        fig, (ax_avp, ax_err) = plt.subplots(1, 2, figsize=(11.4, 4.4), facecolor=BG_COLOR)
+        apply_doom_axes_style(ax_avp)
+        apply_doom_axes_style(ax_err)
+
+        lo_vals, hi_vals = [], []
+        err_lists = []
+        for lbl, res, col in available:
+            yp_all = res["preds"]
+            mask = np.isfinite(yt_all) & np.isfinite(yp_all)
+            if mask.sum() == 0:
+                continue
+            yt_v = yt_all[mask]
+            yp_v = yp_all[mask]
+            n = len(yt_v)
+            idx = rng.choice(n, size=min(n, 4500), replace=False) if n > 4500 else np.arange(n)
+
+            r2_v = r2_score(yt_v, yp_v) if (n >= 2 and float(np.var(yt_v)) > 1e-12) else float("nan")
+            lbl_full = f"{lbl} (R²={r2_v:.3f})" if np.isfinite(r2_v) else lbl
+            ax_avp.scatter(yt_v[idx], yp_v[idx], s=10, alpha=0.35, color=col, edgecolors="none", label=lbl_full)
+
+            lo_vals.append(float(np.percentile(np.concatenate([yt_v, yp_v]), 0.5)))
+            hi_vals.append(float(np.percentile(np.concatenate([yt_v, yp_v]), 99.5)))
+            err_lists.append((lbl, yp_v - yt_v, col))
+
+        if not err_lists:
+            return None
+
+        lo, hi = min(lo_vals), max(hi_vals)
+        pad = max((hi - lo) * 0.04, 1.0)
+        ax_avp.plot([lo - pad, hi + pad], [lo - pad, hi + pad], color="#dce8cf", linestyle=":", linewidth=1.4, label="Perfect (y = x)")
+        ax_avp.set_xlim(lo - pad, hi + pad)
+        ax_avp.set_ylim(lo - pad, hi + pad)
+        ax_avp.set_title(f"Actual vs Predicted {target_col}")
+        ax_avp.set_xlabel(f"Actual {target_col}")
+        ax_avp.set_ylabel(f"Predicted {target_col}")
+        ax_avp.legend(loc="upper left", facecolor="#101812", edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR, fontsize=8.5)
+
+        all_errs = np.concatenate([e for _, e, _ in err_lists])
+        e_lo, e_hi = np.percentile(all_errs, [1, 99])
+        if e_hi <= e_lo:
+            e_lo, e_hi = float(all_errs.min()) - 1.0, float(all_errs.max()) + 1.0
+        bins = np.linspace(e_lo, e_hi, 48)
+        for lbl, errs, col in err_lists:
+            clipped = errs[(errs >= e_lo) & (errs <= e_hi)]
+            mae_v = float(np.mean(np.abs(errs)))
+            ax_err.hist(clipped, bins=bins, alpha=0.45, color=col, edgecolor=BG_COLOR, density=True, label=f"{lbl} (MAE={mae_v:.2f})")
+        ax_err.axvline(0.0, color="#dce8cf", linestyle=":", linewidth=1.3, label="Zero Error")
+        ax_err.set_title("Residual Distribution (Pred − Actual)")
+        ax_err.set_xlabel(f"Error ({target_col})")
+        ax_err.set_ylabel("Density")
+        ax_err.legend(loc="best", facecolor="#101812", edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR, fontsize=8.5)
+
+        fig.tight_layout(pad=1.6)
+        return _fig_to_b64(fig)
+    except Exception as e:
+        print(f"  [WARN] Regression plot failed: {type(e).__name__}: {e}")
+        return None
+    finally:
+        if fig is not None:
+            plt.close(fig)
+
+
+def render_cluster_projection_plot(
+        base_res: Dict[str, Any],
+        tuned_res: Dict[str, Any],
+        left_label: str,
+        right_label: str,
+) -> Optional[str]:
+    """Side-by-side 2D PCA cluster scatter with projected centroids."""
+    panels = []
+    for lbl, res in ((left_label, base_res), (right_label, tuned_res)):
+        if res.get("available") and res.get("Z") is not None and len(res.get("preds", [])) >= 3:
+            panels.append((lbl, res))
+    if not panels:
+        return None
+
+    rng = np.random.default_rng(42)
+    fig = None
+    try:
+        fig, axes = plt.subplots(1, len(panels), figsize=(6.2 * len(panels), 4.7), facecolor=BG_COLOR, squeeze=False)
+        for ax, (lbl, res) in zip(axes[0], panels):
+            apply_doom_axes_style(ax)
+            Z = res["Z"]
+            preds = res["preds"]
+            centers = res.get("centers")
+            n = len(preds)
+
+            idx = rng.choice(n, size=min(n, 4500), replace=False) if n > 4500 else np.arange(n)
+            Z_samp = _to_dense_array(Z[idx], dtype=float)
+            p_samp = preds[idx]
+            finite = np.isfinite(Z_samp).all(axis=1)
+            Z_samp = Z_samp[finite]
+            p_samp = p_samp[finite]
+
+            if len(Z_samp) < 3 or Z_samp.shape[1] < 2:
+                ax.text(0.5, 0.5, "Insufficient dimensions for 2D projection", color=MUTED_TEXT, ha="center", va="center", transform=ax.transAxes)
+                ax.set_title(lbl)
+                continue
+
+            if Z_samp.shape[1] == 2:
+                pts_2d = Z_samp
+                cen_2d = centers if (centers is not None and centers.shape[1] == 2) else None
+                ax.set_xlabel("Component 1")
+                ax.set_ylabel("Component 2")
+            else:
+                pca2 = PCA(n_components=2, random_state=42)
+                pts_2d = pca2.fit_transform(Z_samp)
+                var_pct = pca2.explained_variance_ratio_ * 100.0
+                cen_2d = None
+                if centers is not None and centers.shape[1] == Z_samp.shape[1]:
+                    cen_2d = pca2.transform(centers)
+                ax.set_xlabel(f"PC1 ({var_pct[0]:.1f}% var)")
+                ax.set_ylabel(f"PC2 ({var_pct[1]:.1f}% var)")
+
+            unique_c = sorted(int(c) for c in np.unique(p_samp))
+            for cid in unique_c:
+                m = p_samp == cid
+                color = DOOM_CLUSTER_COLORS[cid % len(DOOM_CLUSTER_COLORS)]
+                share = (preds == cid).mean() * 100.0
+                ax.scatter(
+                    pts_2d[m, 0], pts_2d[m, 1],
+                    s=10, alpha=0.42, color=color, edgecolors="none",
+                    label=f"C{cid} ({share:.1f}%)",
+                )
+
+            if cen_2d is not None:
+                for cid in range(cen_2d.shape[0]):
+                    color = DOOM_CLUSTER_COLORS[cid % len(DOOM_CLUSTER_COLORS)]
+                    ax.scatter(
+                        cen_2d[cid, 0], cen_2d[cid, 1],
+                        marker="X", s=165, color=color, edgecolors="#0b100c", linewidths=1.3, zorder=6,
+                    )
+                    ax.annotate(
+                        f"C{cid}", (cen_2d[cid, 0], cen_2d[cid, 1]),
+                        textcoords="offset points", xytext=(0, 8), ha="center",
+                        color="#f2f7ec", fontsize=8.5, fontweight="bold", zorder=7,
+                        bbox=dict(boxstyle="round,pad=0.16", fc="#0b100c", ec=color, alpha=0.85, lw=0.8),
+                    )
+
+            note_n = f"{len(Z_samp):,} pts" if len(Z_samp) == n else f"{len(Z_samp):,} of {n:,} pts"
+            ax.set_title(f"{lbl} — 2D PCA Clusters ({note_n})")
+            ax.legend(
+                loc="best", facecolor="#101812", edgecolor=GRID_COLOR,
+                labelcolor=TEXT_COLOR, fontsize=8, markerscale=1.8, ncol=2 if len(unique_c) > 5 else 1,
+            )
+
+        fig.tight_layout(pad=1.6)
+        return _fig_to_b64(fig)
+    except Exception as e:
+        print(f"  [WARN] Cluster PCA plot failed: {type(e).__name__}: {e}")
+        return None
+    finally:
+        if fig is not None:
+            plt.close(fig)
+
+
+def render_cluster_diag_plot(
+        base_res: Dict[str, Any],
+        tuned_res: Dict[str, Any],
+        left_label: str,
+        right_label: str,
+) -> Optional[str]:
+    """Cluster size share (%) bars + cross-tabulation overlap heatmap."""
+    b_ok = base_res.get("available") and base_res.get("preds") is not None
+    t_ok = tuned_res.get("available") and tuned_res.get("preds") is not None
+    if not b_ok and not t_ok:
+        return None
+
+    fig = None
+    try:
+        if b_ok and t_ok:
+            fig, (ax_bar, ax_hm) = plt.subplots(1, 2, figsize=(11.6, 4.3), facecolor=BG_COLOR)
+        else:
+            fig, ax_bar = plt.subplots(1, 1, figsize=(7.2, 4.1), facecolor=BG_COLOR)
+            ax_hm = None
+
+        apply_doom_axes_style(ax_bar)
+        all_labels = []
+        if b_ok:
+            bp = base_res["preds"]
+            all_labels.extend(int(c) for c in np.unique(bp))
+        if t_ok:
+            tp = tuned_res["preds"]
+            all_labels.extend(int(c) for c in np.unique(tp))
+        cids = sorted(set(all_labels))
+        x = np.arange(len(cids))
+        width = 0.37 if (b_ok and t_ok) else 0.56
+
+        if b_ok:
+            bp = base_res["preds"]
+            b_pct = [(bp == c).mean() * 100.0 for c in cids]
+            bars_b = ax_bar.bar(
+                x - (width / 2 if t_ok else 0), b_pct, width=width,
+                color=METAL, edgecolor="#162115", alpha=0.88, label=left_label,
+                )
+            ax_bar.bar_label(bars_b, fmt="%.1f%%", padding=3, color=MUTED_TEXT, fontsize=7.5)
+        if t_ok:
+            tp = tuned_res["preds"]
+            t_pct = [(tp == c).mean() * 100.0 for c in cids]
+            bars_t = ax_bar.bar(
+                x + (width / 2 if b_ok else 0), t_pct, width=width,
+                color=ACCENT, edgecolor="#162115", alpha=0.90, label=right_label,
+                )
+            ax_bar.bar_label(bars_t, fmt="%.1f%%", padding=3, color=MUTED_TEXT, fontsize=7.5)
+
+        ax_bar.set_xticks(x)
+        ax_bar.set_xticklabels([f"C{c}" for c in cids])
+        ax_bar.set_ylabel("Share of Uploaded Rows (%)")
+        ax_bar.set_title("Cluster Size Distribution (%)")
+        ax_bar.grid(axis="x", visible=False)
+        ax_bar.margins(y=0.16)
+        ax_bar.legend(loc="best", facecolor="#101812", edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR, fontsize=8.5)
+
+        if ax_hm is not None and b_ok and t_ok:
+            bp = base_res["preds"]
+            tp = tuned_res["preds"]
+            ct = pd.crosstab(
+                pd.Series(bp, name=left_label),
+                pd.Series(tp, name=right_label),
+            )
+            row_sums = ct.sum(axis=1).replace(0, 1)
+            ct_pct = ct.div(row_sums, axis=0) * 100.0
+
+            annot = ct.copy().astype(object)
+            for r in ct.index:
+                for c in ct.columns:
+                    annot.loc[r, c] = f"{int(ct.loc[r, c]):,}\n({ct_pct.loc[r, c]:.0f}%)"
+
+            sns.heatmap(
+                ct_pct,
+                cmap=DOOM_COUNT_CMAP,
+                vmin=0, vmax=100,
+                annot=annot, fmt="",
+                annot_kws={"size": 7.5, "color": "#eef5e6"},
+                linewidths=0.6, linecolor=BG_COLOR,
+                cbar_kws={"label": "Row %", "shrink": 0.85},
+                ax=ax_hm,
+            )
+            ax_hm.set_xticklabels([f"C{c}" for c in ct.columns], color=MUTED_TEXT, fontsize=9)
+            ax_hm.set_yticklabels([f"C{r}" for r in ct.index], color=MUTED_TEXT, fontsize=9, rotation=0)
+            ax_hm.set_xlabel(f"{right_label} Cluster", color=TEXT_COLOR, fontsize=10)
+            ax_hm.set_ylabel(f"{left_label} Cluster", color=TEXT_COLOR, fontsize=10)
+            ax_hm.set_title("Cluster Overlap (Row % & Count)", color=TEXT_COLOR, fontsize=12, fontweight="bold")
+            cbar = ax_hm.collections[0].colorbar
+            cbar.ax.tick_params(colors=MUTED_TEXT, labelsize=8)
+            cbar.set_label("Row %", color=TEXT_COLOR, fontsize=9)
+
+        fig.tight_layout(pad=1.6)
+        return _fig_to_b64(fig)
+    except Exception as e:
+        print(f"  [WARN] Cluster diagnostic plot failed: {type(e).__name__}: {e}")
         return None
     finally:
         if fig is not None:
@@ -733,6 +1536,13 @@ def cache_csv_download(filename: str, csv_bytes: bytes) -> str:
     return token
 
 
+def _slug(label: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in label.lower()).strip("_")
+
+
+load_all_models()
+
+
 # ---------------------------------------------------------------------------
 # Prediction endpoints (Side-by-Side Comparison)
 # ---------------------------------------------------------------------------
@@ -756,6 +1566,7 @@ def list_models(task: str):
             "left_label": left_label,
             "right_label": right_label,
             "comparison_title": f"{left_label} vs {right_label}",
+            "target_col": bundle.get("target_col"),
             "expected_cols": _merge_unique(bundle["num_cols"], bundle["cat_cols"]),
             "num_cols": bundle["num_cols"],
             "cat_cols": bundle["cat_cols"],
@@ -763,12 +1574,18 @@ def list_models(task: str):
                 "available": bundle["baseline"]["available"],
                 "file": bundle["baseline"]["file"],
                 "threshold": bundle["baseline"]["threshold"],
+                "n_clusters": bundle["baseline"]["n_clusters"],
+                "train_inertia": bundle["baseline"]["train_inertia"],
+                "target_col": bundle["baseline"]["target_col"],
                 "error": bundle["baseline"]["error"],
             },
             "tuned": {
                 "available": bundle["tuned"]["available"],
                 "file": bundle["tuned"]["file"],
                 "threshold": bundle["tuned"]["threshold"],
+                "n_clusters": bundle["tuned"]["n_clusters"],
+                "train_inertia": bundle["tuned"]["train_inertia"],
+                "target_col": bundle["tuned"]["target_col"],
                 "error": bundle["tuned"]["error"],
             },
         })
@@ -781,13 +1598,14 @@ def predict_single(task: str, req: PredictRequest):
     spec = bundle["spec"]
     left_label = spec.get("left_label", "Baseline")
     right_label = spec.get("right_label", "Tuned")
+    target_col = bundle.get("target_col")
 
     raw_df = pd.DataFrame([req.features])
     X, input_summary, _ = prepare_dataframe(
         raw_df,
         num_cols=bundle["num_cols"],
         cat_cols=bundle["cat_cols"],
-        target_col=spec.get("target_col"),
+        target_col=target_col,
     )
 
     base_res = run_variant_inference(task, bundle["baseline"], X)
@@ -810,11 +1628,39 @@ def predict_single(task: str, req: PredictRequest):
                 "threshold": res["threshold"],
                 "latency_ms": res["latency_ms"],
             }
-        pred_val = res["preds"][0]
+        if task == "regression":
+            pred_f = clean_float(res["preds"][0])
+            return {
+                "available": True,
+                "file": res["file"],
+                "target_col": target_col,
+                "prediction": round(pred_f, 4) if pred_f is not None else None,
+                "latency_ms": res["latency_ms"],
+            }
+        # Clustering
+        cid = int(res["preds"][0])
+        dists_row = res["dists"][0] if res.get("dists") is not None else None
+        centroid_dists = None
+        assigned_dist = None
+        second_dist = None
+        margin = None
+        if dists_row is not None:
+            centroid_dists = [round(float(d), 4) for d in dists_row]
+            if 0 <= cid < len(dists_row):
+                assigned_dist = round(float(dists_row[cid]), 4)
+            sorted_d = np.sort(dists_row)
+            if len(sorted_d) >= 2:
+                second_dist = round(float(sorted_d[1]), 4)
+                margin = round(float(sorted_d[1] - sorted_d[0]), 4)
         return {
             "available": True,
             "file": res["file"],
-            "prediction": round(float(pred_val), 5) if task == "regression" else int(pred_val),
+            "cluster": cid,
+            "n_clusters": res.get("n_clusters"),
+            "assigned_distance": assigned_dist,
+            "second_distance": second_dist,
+            "margin": margin,
+            "centroid_distances": centroid_dists,
             "latency_ms": res["latency_ms"],
         }
 
@@ -824,21 +1670,23 @@ def predict_single(task: str, req: PredictRequest):
     agreement = None
     delta_prob = None
     delta_pred = None
+    delta_pred_pct = None
     if base_out["available"] and tuned_out["available"]:
-        agreement = base_out["prediction"] == tuned_out["prediction"]
-        if (
-            task == "classification"
-            and base_out["probability_cancel"] is not None
-            and tuned_out["probability_cancel"] is not None
-        ):
-            delta_prob = round(tuned_out["probability_cancel"] - base_out["probability_cancel"], 5)
+        if task == "classification":
+            agreement = base_out["prediction"] == tuned_out["prediction"]
+            if base_out["probability_cancel"] is not None and tuned_out["probability_cancel"] is not None:
+                delta_prob = round(tuned_out["probability_cancel"] - base_out["probability_cancel"], 5)
         elif task == "regression":
-            delta_pred = round(float(tuned_out["prediction"]) - float(base_out["prediction"]), 5)
+            if base_out["prediction"] is not None and tuned_out["prediction"] is not None:
+                delta_pred = round(tuned_out["prediction"] - base_out["prediction"], 4)
+                if abs(base_out["prediction"]) > 1e-9:
+                    delta_pred_pct = round((delta_pred / abs(base_out["prediction"])) * 100.0, 2)
 
     return {
         "task": task,
         "model_key": req.model,
         "model_name": spec["display_name"],
+        "target_col": target_col,
         "left_label": left_label,
         "right_label": right_label,
         "input_summary": input_summary,
@@ -847,21 +1695,23 @@ def predict_single(task: str, req: PredictRequest):
         "agreement": agreement,
         "delta_probability": delta_prob,
         "delta_prediction": delta_pred,
+        "delta_prediction_pct": delta_pred_pct,
     }
 
 
 @app.post("/predict-csv/{task}")
 async def predict_csv(
-    task: str,
-    model: str = Form(...),
-    file: UploadFile = File(...),
+        task: str,
+        model: str = Form(...),
+        file: UploadFile = File(...),
 ):
     bundle = get_model_bundle(task, model)
     spec = bundle["spec"]
     left_label = spec.get("left_label", "Baseline")
     right_label = spec.get("right_label", "Tuned")
-    left_slug = left_label.lower().replace(" ", "_")
-    right_slug = right_label.lower().replace(" ", "_")
+    left_slug = _slug(left_label)
+    right_slug = _slug(right_label)
+    target_col = bundle.get("target_col")
 
     raw_bytes = await file.read()
     if not raw_bytes:
@@ -878,65 +1728,57 @@ async def predict_csv(
         raw_df,
         num_cols=bundle["num_cols"],
         cat_cols=bundle["cat_cols"],
-        target_col=spec.get("target_col"),
+        target_col=target_col,
     )
 
     base_res = run_variant_inference(task, bundle["baseline"], X)
     tuned_res = run_variant_inference(task, bundle["tuned"], X)
 
-    valid_gt_mask = (
-        y_true.isin([0, 1]).to_numpy()
-        if (task == "classification" and y_true is not None)
-        else np.zeros(len(raw_df), dtype=bool)
-    )
-    has_ground_truth = bool(valid_gt_mask.any())
-    yt_arr = y_true.to_numpy() if y_true is not None else None
-
-    actual_summary = None
-    if has_ground_truth and yt_arr is not None:
-        yt_valid = yt_arr[valid_gt_mask].astype(int)
-        n_eval = int(len(yt_valid))
-        n_pos = int((yt_valid == 1).sum())
-        actual_summary = {
-            "evaluated_rows": n_eval,
-            "skipped_rows": int(len(raw_df) - n_eval),
-            "actual_canceled": n_pos,
-            "actual_not_canceled": n_eval - n_pos,
-            "actual_canceled_rate_pct": round((n_pos / n_eval) * 100.0, 2),
-        }
-
     export_df = raw_df.copy()
-    if base_res["available"]:
-        export_df[f"{left_slug}_pred"] = base_res["preds"]
-        if base_res["probs"] is not None:
-            export_df[f"{left_slug}_prob_cancel"] = np.round(base_res["probs"], 5)
-        if has_ground_truth and yt_arr is not None:
-            corr = np.full(len(export_df), None, dtype=object)
-            corr[valid_gt_mask] = (base_res["preds"][valid_gt_mask] == yt_arr[valid_gt_mask].astype(int))
-            export_df[f"{left_slug}_correct"] = corr
-
-    if tuned_res["available"]:
-        export_df[f"{right_slug}_pred"] = tuned_res["preds"]
-        if tuned_res["probs"] is not None:
-            export_df[f"{right_slug}_prob_cancel"] = np.round(tuned_res["probs"], 5)
-        if has_ground_truth and yt_arr is not None:
-            corr = np.full(len(export_df), None, dtype=object)
-            corr[valid_gt_mask] = (tuned_res["preds"][valid_gt_mask] == yt_arr[valid_gt_mask].astype(int))
-            export_df[f"{right_slug}_correct"] = corr
-
-    if base_res["available"] and tuned_res["available"]:
-        export_df["models_agree"] = base_res["preds"] == tuned_res["preds"]
-
-    csv_out_bytes = export_df.to_csv(index=False).encode("utf-8")
     stem = Path(file.filename or "predictions").stem
-    download_token = cache_csv_download(f"{stem}_{model}_comparison.csv", csv_out_bytes)
+    preview_limit = min(len(raw_df), 25)
 
-    def _summarize_batch(res: Dict[str, Any]) -> Dict[str, Any]:
-        if not res["available"]:
-            return res
-        preds = res["preds"]
-        probs = res["probs"]
-        if task == "classification":
+    # ---- CLASSIFICATION ----
+    if task == "classification":
+        valid_gt_mask = (
+            y_true.isin([0, 1]).to_numpy()
+            if y_true is not None
+            else np.zeros(len(raw_df), dtype=bool)
+        )
+        has_ground_truth = bool(valid_gt_mask.any())
+        yt_arr = y_true.to_numpy() if y_true is not None else None
+
+        actual_summary = None
+        if has_ground_truth and yt_arr is not None:
+            yt_valid = yt_arr[valid_gt_mask].astype(int)
+            n_eval = int(len(yt_valid))
+            n_pos = int((yt_valid == 1).sum())
+            actual_summary = {
+                "evaluated_rows": n_eval,
+                "skipped_rows": int(len(raw_df) - n_eval),
+                "actual_canceled": n_pos,
+                "actual_not_canceled": n_eval - n_pos,
+                "actual_canceled_rate_pct": round((n_pos / n_eval) * 100.0, 2),
+            }
+
+        for res, slug in ((base_res, left_slug), (tuned_res, right_slug)):
+            if res["available"]:
+                export_df[f"{slug}_pred"] = res["preds"]
+                if res["probs"] is not None:
+                    export_df[f"{slug}_prob_cancel"] = np.round(res["probs"], 5)
+                if has_ground_truth and yt_arr is not None:
+                    corr = np.full(len(export_df), None, dtype=object)
+                    corr[valid_gt_mask] = (res["preds"][valid_gt_mask] == yt_arr[valid_gt_mask].astype(int))
+                    export_df[f"{slug}_correct"] = corr
+
+        if base_res["available"] and tuned_res["available"]:
+            export_df["models_agree"] = base_res["preds"] == tuned_res["preds"]
+
+        def _summarize_cls(res: Dict[str, Any]) -> Dict[str, Any]:
+            if not res["available"]:
+                return res
+            preds = res["preds"]
+            probs = res["probs"]
             canceled_count = int((preds == 1).sum())
             total = int(len(preds))
             return {
@@ -950,75 +1792,305 @@ async def predict_csv(
                 "avg_probability_cancel": round(float(probs.mean()), 5) if probs is not None else None,
                 "metrics": compute_classification_metrics(y_true, preds, probs),
             }
+
+        base_summary = _summarize_cls(base_res)
+        tuned_summary = _summarize_cls(tuned_res)
+
+        metric_deltas = None
+        bm = base_summary.get("metrics") if base_summary.get("available") else None
+        tm = tuned_summary.get("metrics") if tuned_summary.get("available") else None
+        if bm and tm:
+            metric_deltas = {
+                k: round(tm[k] - bm[k], 5)
+                for k in (
+                    "accuracy", "balanced_accuracy", "precision", "recall",
+                    "specificity", "f1", "roc_auc", "avg_precision", "log_loss",
+                )
+                if bm.get(k) is not None and tm.get(k) is not None
+            }
+
+        agreement_rate_pct = (
+            round(float((base_res["preds"] == tuned_res["preds"]).mean()) * 100.0, 2)
+            if (base_res["available"] and tuned_res["available"])
+            else None
+        )
+        eval_plot_b64 = (
+            render_classification_eval_plot(y_true, base_res, tuned_res, left_label, right_label)
+            if has_ground_truth
+            else None
+        )
+
+        preview_rows = []
+        for i in range(preview_limit):
+            row_obj: Dict[str, Any] = {"row": i + 1}
+            actual_val = None
+            if valid_gt_mask[i] and yt_arr is not None:
+                actual_val = int(yt_arr[i])
+                row_obj["actual"] = actual_val
+            if base_res["available"]:
+                bp = int(base_res["preds"][i])
+                row_obj["baseline_pred"] = bp
+                row_obj["baseline_prob"] = round(float(base_res["probs"][i]), 4) if base_res["probs"] is not None else None
+                if actual_val is not None:
+                    row_obj["baseline_correct"] = bool(bp == actual_val)
+            if tuned_res["available"]:
+                tp = int(tuned_res["preds"][i])
+                row_obj["tuned_pred"] = tp
+                row_obj["tuned_prob"] = round(float(tuned_res["probs"][i]), 4) if tuned_res["probs"] is not None else None
+                if actual_val is not None:
+                    row_obj["tuned_correct"] = bool(tp == actual_val)
+            if base_res["available"] and tuned_res["available"]:
+                row_obj["agree"] = bool(base_res["preds"][i] == tuned_res["preds"][i])
+            preview_rows.append(row_obj)
+
+        download_token = cache_csv_download(
+            f"{stem}_{model}_comparison.csv", export_df.to_csv(index=False).encode("utf-8")
+        )
+        return {
+            "task": task,
+            "model_key": model,
+            "model_name": spec["display_name"],
+            "left_label": left_label,
+            "right_label": right_label,
+            "filename": file.filename,
+            "total_rows": int(len(raw_df)),
+            "has_ground_truth": has_ground_truth,
+            "actual_summary": actual_summary,
+            "metric_deltas": metric_deltas,
+            "eval_plot_base64": eval_plot_b64,
+            "input_summary": input_summary,
+            "baseline": base_summary,
+            "tuned": tuned_summary,
+            "agreement_rate_pct": agreement_rate_pct,
+            "preview": preview_rows,
+            "download_url": f"/predict-csv/download/{download_token}",
+        }
+
+    # ---- REGRESSION ----
+    if task == "regression":
+        yt_arr = y_true.to_numpy(dtype=float) if y_true is not None else None
+        valid_gt_mask = np.isfinite(yt_arr) if yt_arr is not None else np.zeros(len(raw_df), dtype=bool)
+        has_ground_truth = bool(valid_gt_mask.any())
+
+        actual_summary = None
+        if has_ground_truth and yt_arr is not None:
+            yt_v = yt_arr[valid_gt_mask]
+            actual_summary = {
+                "target_col": target_col,
+                "evaluated_rows": int(len(yt_v)),
+                "skipped_rows": int(len(raw_df) - len(yt_v)),
+                "actual_mean": round(float(yt_v.mean()), 3),
+                "actual_std": round(float(yt_v.std()), 3),
+                "actual_min": round(float(yt_v.min()), 3),
+                "actual_max": round(float(yt_v.max()), 3),
+            }
+
+        for res, slug in ((base_res, left_slug), (tuned_res, right_slug)):
+            if res["available"]:
+                export_df[f"{slug}_pred"] = np.round(res["preds"], 4)
+                if has_ground_truth and yt_arr is not None:
+                    err = np.full(len(export_df), np.nan, dtype=float)
+                    err[valid_gt_mask] = res["preds"][valid_gt_mask] - yt_arr[valid_gt_mask]
+                    export_df[f"{slug}_error"] = np.round(err, 4)
+                    export_df[f"{slug}_abs_error"] = np.round(np.abs(err), 4)
+
+        pair_summary = None
+        if base_res["available"] and tuned_res["available"]:
+            diff = tuned_res["preds"] - base_res["preds"]
+            export_df["pred_diff_tuned_minus_base"] = np.round(diff, 4)
+            finite_pair = np.isfinite(base_res["preds"]) & np.isfinite(tuned_res["preds"])
+            if finite_pair.any():
+                bp_v = base_res["preds"][finite_pair]
+                tp_v = tuned_res["preds"][finite_pair]
+                corr = None
+                if len(bp_v) >= 2 and float(np.std(bp_v)) > 1e-12 and float(np.std(tp_v)) > 1e-12:
+                    corr = round(float(np.corrcoef(bp_v, tp_v)[0, 1]), 5)
+                pair_summary = {
+                    "mean_abs_diff": round(float(np.mean(np.abs(tp_v - bp_v))), 4),
+                    "max_abs_diff": round(float(np.max(np.abs(tp_v - bp_v))), 4),
+                    "mean_signed_diff": round(float(np.mean(tp_v - bp_v)), 4),
+                    "correlation": corr,
+                }
+
+        def _summarize_reg(res: Dict[str, Any]) -> Dict[str, Any]:
+            if not res["available"]:
+                return res
+            pv = res["preds"]
+            pv_f = pv[np.isfinite(pv)]
+            return {
+                "available": True,
+                "file": res["file"],
+                "latency_ms": res["latency_ms"],
+                "mean_prediction": round(float(pv_f.mean()), 3) if len(pv_f) else None,
+                "std_prediction": round(float(pv_f.std()), 3) if len(pv_f) else None,
+                "median_prediction": round(float(np.median(pv_f)), 3) if len(pv_f) else None,
+                "min_prediction": round(float(pv_f.min()), 3) if len(pv_f) else None,
+                "max_prediction": round(float(pv_f.max()), 3) if len(pv_f) else None,
+                "metrics": compute_regression_metrics(y_true, pv),
+            }
+
+        base_summary = _summarize_reg(base_res)
+        tuned_summary = _summarize_reg(tuned_res)
+
+        metric_deltas = None
+        bm = base_summary.get("metrics") if base_summary.get("available") else None
+        tm = tuned_summary.get("metrics") if tuned_summary.get("available") else None
+        if bm and tm:
+            metric_deltas = {
+                k: round(tm[k] - bm[k], 5)
+                for k in ("mae", "rmse", "mse", "r2", "medae", "mape_pct", "max_error", "bias")
+                if bm.get(k) is not None and tm.get(k) is not None
+            }
+            if bm.get("bias") is not None and tm.get("bias") is not None:
+                metric_deltas["bias_improved"] = bool(abs(tm["bias"]) < abs(bm["bias"]))
+
+        eval_plot_b64 = render_regression_eval_plot(
+            y_true, base_res, tuned_res, left_label, right_label, target_col or "Target"
+        )
+
+        preview_rows = []
+        for i in range(preview_limit):
+            row_obj: Dict[str, Any] = {"row": i + 1}
+            actual_val = None
+            if valid_gt_mask[i] and yt_arr is not None:
+                actual_val = float(yt_arr[i])
+                row_obj["actual"] = round(actual_val, 3)
+            if base_res["available"]:
+                bp = clean_float(base_res["preds"][i])
+                row_obj["baseline_pred"] = round(bp, 3) if bp is not None else None
+                if actual_val is not None and bp is not None:
+                    row_obj["baseline_error"] = round(bp - actual_val, 3)
+            if tuned_res["available"]:
+                tp = clean_float(tuned_res["preds"][i])
+                row_obj["tuned_pred"] = round(tp, 3) if tp is not None else None
+                if actual_val is not None and tp is not None:
+                    row_obj["tuned_error"] = round(tp - actual_val, 3)
+            if base_res["available"] and tuned_res["available"]:
+                bp = clean_float(base_res["preds"][i])
+                tp = clean_float(tuned_res["preds"][i])
+                if bp is not None and tp is not None:
+                    row_obj["abs_diff"] = round(abs(tp - bp), 3)
+            preview_rows.append(row_obj)
+
+        download_token = cache_csv_download(
+            f"{stem}_{model}_comparison.csv", export_df.to_csv(index=False).encode("utf-8")
+        )
+        return {
+            "task": task,
+            "model_key": model,
+            "model_name": spec["display_name"],
+            "target_col": target_col,
+            "left_label": left_label,
+            "right_label": right_label,
+            "filename": file.filename,
+            "total_rows": int(len(raw_df)),
+            "has_ground_truth": has_ground_truth,
+            "actual_summary": actual_summary,
+            "pair_summary": pair_summary,
+            "metric_deltas": metric_deltas,
+            "eval_plot_base64": eval_plot_b64,
+            "input_summary": input_summary,
+            "baseline": base_summary,
+            "tuned": tuned_summary,
+            "preview": preview_rows,
+            "download_url": f"/predict-csv/download/{download_token}",
+        }
+
+    # ---- CLUSTERING ----
+    for res, slug in ((base_res, left_slug), (tuned_res, right_slug)):
+        if res["available"]:
+            export_df[f"{slug}_cluster"] = res["preds"]
+            if res.get("assigned_dist") is not None:
+                export_df[f"{slug}_dist_to_centroid"] = np.round(res["assigned_dist"], 5)
+
+    def _summarize_clu(res: Dict[str, Any]) -> Dict[str, Any]:
+        if not res["available"]:
+            return res
+        preds = res["preds"]
+        ad = res.get("assigned_dist")
+        quality = compute_clustering_quality(res.get("Z"), preds)
+        profiles, profile_cols = build_cluster_profiles(raw_df, preds, ad)
+
+        csv_inertia = None
+        mean_dist = None
+        if ad is not None:
+            ad_f = ad[np.isfinite(ad)]
+            if len(ad_f) > 0:
+                csv_inertia = round(float(np.sum(ad_f ** 2)), 2)
+                mean_dist = round(float(ad_f.mean()), 4)
+
+        shares = [p["share_pct"] for p in profiles] if profiles else []
         return {
             "available": True,
             "file": res["file"],
             "latency_ms": res["latency_ms"],
-            "mean_prediction": round(float(np.mean(preds)), 5) if task == "regression" else None,
-            "min_prediction": round(float(np.min(preds)), 5) if task == "regression" else None,
-            "max_prediction": round(float(np.max(preds)), 5) if task == "regression" else None,
+            "n_clusters": res.get("n_clusters"),
+            "active_clusters": int(len(profiles)),
+            "train_inertia": round(res["train_inertia"], 2) if res.get("train_inertia") is not None else None,
+            "csv_inertia": csv_inertia,
+            "mean_distance": mean_dist,
+            "max_cluster_pct": round(max(shares), 2) if shares else None,
+            "min_cluster_pct": round(min(shares), 2) if shares else None,
+            "quality": quality,
+            "cluster_profiles": profiles,
+            "profile_columns": profile_cols,
         }
 
-    base_summary = _summarize_batch(base_res)
-    tuned_summary = _summarize_batch(tuned_res)
+    base_summary = _summarize_clu(base_res)
+    tuned_summary = _summarize_clu(tuned_res)
+
+    pair_summary = None
+    if base_res["available"] and tuned_res["available"]:
+        bp = base_res["preds"]
+        tp = tuned_res["preds"]
+        pair_summary = {
+            "ari": round(float(adjusted_rand_score(bp, tp)), 5),
+            "nmi": round(float(normalized_mutual_info_score(bp, tp)), 5),
+            "k_left": base_summary.get("n_clusters"),
+            "k_right": tuned_summary.get("n_clusters"),
+        }
 
     metric_deltas = None
-    bm = base_summary.get("metrics") if base_summary.get("available") else None
-    tm = tuned_summary.get("metrics") if tuned_summary.get("available") else None
-    if bm and tm:
+    if base_summary.get("available") and tuned_summary.get("available"):
+        bq = base_summary.get("quality") or {}
+        tq = tuned_summary.get("quality") or {}
         metric_deltas = {}
-        for k in (
-            "accuracy", "balanced_accuracy", "precision", "recall",
-            "specificity", "f1", "roc_auc", "avg_precision", "log_loss",
-        ):
-            if bm.get(k) is not None and tm.get(k) is not None:
-                metric_deltas[k] = round(tm[k] - bm[k], 5)
+        for k in ("silhouette", "davies_bouldin", "calinski_harabasz"):
+            if bq.get(k) is not None and tq.get(k) is not None:
+                metric_deltas[k] = round(tq[k] - bq[k], 5)
+        if base_summary.get("mean_distance") is not None and tuned_summary.get("mean_distance") is not None:
+            metric_deltas["mean_distance"] = round(tuned_summary["mean_distance"] - base_summary["mean_distance"], 4)
+        if base_summary.get("n_clusters") is not None and tuned_summary.get("n_clusters") is not None:
+            metric_deltas["n_clusters"] = int(tuned_summary["n_clusters"] - base_summary["n_clusters"])
 
-    agreement_rate_pct = None
-    if base_res["available"] and tuned_res["available"]:
-        agreement_rate_pct = round(
-            float((base_res["preds"] == tuned_res["preds"]).mean()) * 100.0, 2
-        )
+    proj_plot_b64 = render_cluster_projection_plot(base_res, tuned_res, left_label, right_label)
+    diag_plot_b64 = render_cluster_diag_plot(base_res, tuned_res, left_label, right_label)
 
-    eval_plot_b64 = (
-        render_eval_plot(y_true, base_res, tuned_res, left_label, right_label)
-        if task == "classification" and has_ground_truth
-        else None
-    )
+    # Post-hoc IsCanceled reference column if present
+    clean_cols = [str(c).strip() for c in raw_df.columns]
+    cancel_series = None
+    if "IsCanceled" in clean_cols:
+        idx_c = clean_cols.index("IsCanceled")
+        cancel_series = pd.to_numeric(raw_df.iloc[:, idx_c], errors="coerce")
 
-    preview_limit = min(len(raw_df), 25)
     preview_rows = []
     for i in range(preview_limit):
         row_obj: Dict[str, Any] = {"row": i + 1}
-        actual_val = None
-        if task == "classification" and valid_gt_mask[i] and yt_arr is not None:
-            actual_val = int(yt_arr[i])
-            row_obj["actual"] = actual_val
-        elif y_true is not None and pd.notna(y_true.iloc[i]):
-            row_obj["actual"] = round(float(y_true.iloc[i]), 4)
-
+        if cancel_series is not None and pd.notna(cancel_series.iloc[i]):
+            row_obj["is_canceled_ref"] = int(cancel_series.iloc[i])
         if base_res["available"]:
-            bp = base_res["preds"][i]
-            row_obj["baseline_pred"] = int(bp) if task != "regression" else round(float(bp), 4)
-            row_obj["baseline_prob"] = (
-                round(float(base_res["probs"][i]), 4) if base_res["probs"] is not None else None
-            )
-            if actual_val is not None:
-                row_obj["baseline_correct"] = bool(int(bp) == actual_val)
-
+            row_obj["baseline_pred"] = int(base_res["preds"][i])
+            if base_res.get("assigned_dist") is not None and np.isfinite(base_res["assigned_dist"][i]):
+                row_obj["baseline_dist"] = round(float(base_res["assigned_dist"][i]), 4)
         if tuned_res["available"]:
-            tp = tuned_res["preds"][i]
-            row_obj["tuned_pred"] = int(tp) if task != "regression" else round(float(tp), 4)
-            row_obj["tuned_prob"] = (
-                round(float(tuned_res["probs"][i]), 4) if tuned_res["probs"] is not None else None
-            )
-            if actual_val is not None:
-                row_obj["tuned_correct"] = bool(int(tp) == actual_val)
-
-        if base_res["available"] and tuned_res["available"]:
-            row_obj["agree"] = bool(base_res["preds"][i] == tuned_res["preds"][i])
+            row_obj["tuned_pred"] = int(tuned_res["preds"][i])
+            if tuned_res.get("assigned_dist") is not None and np.isfinite(tuned_res["assigned_dist"][i]):
+                row_obj["tuned_dist"] = round(float(tuned_res["assigned_dist"][i]), 4)
         preview_rows.append(row_obj)
 
+    download_token = cache_csv_download(
+        f"{stem}_{model}_clusters.csv", export_df.to_csv(index=False).encode("utf-8")
+    )
     return {
         "task": task,
         "model_key": model,
@@ -1027,14 +2099,14 @@ async def predict_csv(
         "right_label": right_label,
         "filename": file.filename,
         "total_rows": int(len(raw_df)),
-        "has_ground_truth": has_ground_truth,
-        "actual_summary": actual_summary,
+        "has_ground_truth": False,
+        "pair_summary": pair_summary,
         "metric_deltas": metric_deltas,
-        "eval_plot_base64": eval_plot_b64,
+        "eval_plot_base64": proj_plot_b64,
+        "cluster_diag_plot_base64": diag_plot_b64,
         "input_summary": input_summary,
         "baseline": base_summary,
         "tuned": tuned_summary,
-        "agreement_rate_pct": agreement_rate_pct,
         "preview": preview_rows,
         "download_url": f"/predict-csv/download/{download_token}",
     }
@@ -1056,32 +2128,6 @@ def download_csv_result(token: str):
 # ---------------------------------------------------------------------------
 # EDA endpoints
 # ---------------------------------------------------------------------------
-def is_numeric_feature(col: str) -> bool:
-    series = df[col]
-    return (
-        pd.api.types.is_numeric_dtype(series)
-        and not pd.api.types.is_bool_dtype(series)
-        and col.lower() not in ID_LIKE_COLS
-    )
-
-
-def apply_doom_axes_style(ax):
-    ax.set_facecolor(BG_COLOR)
-    ax.tick_params(colors=MUTED_TEXT, labelsize=9)
-    ax.xaxis.label.set_color(TEXT_COLOR)
-    ax.yaxis.label.set_color(TEXT_COLOR)
-    ax.xaxis.label.set_size(10)
-    ax.yaxis.label.set_size(10)
-    ax.title.set_color(TEXT_COLOR)
-    ax.title.set_fontsize(12.5)
-    ax.title.set_fontweight("bold")
-    sns.despine(ax=ax, top=True, right=True)
-    ax.spines["left"].set_color(GRID_COLOR)
-    ax.spines["bottom"].set_color(GRID_COLOR)
-    ax.grid(True, linestyle="--", linewidth=0.6, color=GRID_COLOR, alpha=0.65)
-    ax.set_axisbelow(True)
-
-
 def render_top_categories(ax, series: pd.Series, col_name: str, top_n: int = 15):
     clean = series.fillna("NULL").astype(str).value_counts().head(top_n)
     labels = clean.index.tolist()[::-1]
@@ -1276,11 +2322,7 @@ def generate_eda_plot(req: EDARequest):
                 raise HTTPException(status_code=400, detail=f"Unsupported plot type: {req.plot_type}")
 
         fig.tight_layout()
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", facecolor=BG_COLOR, dpi=130, bbox_inches="tight", pad_inches=0.22)
-        buf.seek(0)
-        img_b64 = base64.b64encode(buf.read()).decode("utf-8")
-
+        img_b64 = _fig_to_b64(fig)
         return {"image_base64": img_b64, "title": title, "note": note}
 
     except HTTPException:

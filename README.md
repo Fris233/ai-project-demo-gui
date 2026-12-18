@@ -6,7 +6,7 @@ cd backend
 python3 -m venv venv
 source venv/bin/activate
 pip install --upgrade pip
-pip install fastapi uvicorn pandas numpy matplotlib seaborn joblib "scikit-learn==1.8.0" python-multipart
+pip install fastapi uvicorn pandas numpy matplotlib seaborn joblib "scikit-learn==1.8.0" xgboost python-multipart
 pip install torch --index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu)
 uvicorn main:app --reload --port 8000
 ```
@@ -17,7 +17,7 @@ cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install --upgrade pip
-pip install fastapi uvicorn pandas numpy matplotlib seaborn joblib "scikit-learn==1.8.0" python-multipart
+pip install fastapi uvicorn pandas numpy matplotlib seaborn joblib "scikit-learn==1.8.0" xgboost python-multipart
 pip install torch --index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu)
 uvicorn main:app --reload --port 8000
 ```
