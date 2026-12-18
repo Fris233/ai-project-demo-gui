@@ -10,6 +10,8 @@
     --doom-green: #80a94b;
     --bright-green: #a6d36a;
     --deep-green: #263d22;
+    --cancel-coral: #e07a5f;
+    --warn-amber: #d9a959;
     --metal: #b9beb5;
     --muted: #8b9487;
     --border: rgba(137, 165, 103, 0.28);
@@ -35,7 +37,6 @@ body {
     background-repeat: no-repeat;
 }
 
-/* Fitted single-viewport mode strictly for EDA */
 body.eda-active {
     height: 100vh;
     overflow: hidden;
@@ -206,7 +207,6 @@ body.eda-active .main-content {
     color: #b0b9a9;
 }
 
-/* Compact header strictly for EDA so the plot gets maximum vertical space */
 .eda-header {
     display: flex;
     align-items: flex-end;
@@ -267,11 +267,54 @@ body.eda-active .main-content {
     margin-bottom: 16px;
 }
 
-/* INPUTS & SELECTS */
-.model-select-row {
-    max-width: 380px;
+/* MODEL SELECT & STATUS PILLS */
+.model-select-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
 }
 
+.model-select-bar .doom-input {
+    max-width: 390px;
+}
+
+.status-pill-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.model-status-pill {
+    font-size: 11px;
+    font-family: monospace;
+    padding: 5px 10px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: rgba(10, 15, 11, 0.8);
+    color: #c8d3be;
+}
+
+.model-status-pill.ok {
+    border-color: rgba(166, 211, 106, 0.45);
+    color: #cfe9ae;
+    background: rgba(58, 88, 38, 0.32);
+}
+
+.model-status-pill.warn {
+    border-color: rgba(217, 169, 89, 0.45);
+    color: #efd19d;
+    background: rgba(94, 68, 28, 0.32);
+}
+
+.model-status-pill.err {
+    border-color: rgba(224, 122, 95, 0.45);
+    color: #f3c4b7;
+    background: rgba(94, 34, 24, 0.35);
+}
+
+/* INPUTS & SELECTS */
 .doom-input {
     width: 100%;
     padding: 9px 12px;
@@ -329,7 +372,7 @@ input[type="file"].doom-input::file-selector-button:hover {
     background: rgba(91, 132, 58, 0.65);
 }
 
-/* HORIZONTAL 31-FEATURE TABLE */
+/* HORIZONTAL FEATURE TABLE */
 .table-scroll {
     width: 100%;
     overflow-x: auto;
@@ -339,16 +382,19 @@ input[type="file"].doom-input::file-selector-button:hover {
     margin-bottom: 18px;
 }
 
-.table-scroll::-webkit-scrollbar {
+.table-scroll::-webkit-scrollbar,
+.compare-table-wrap::-webkit-scrollbar {
     height: 8px;
 }
 
-.table-scroll::-webkit-scrollbar-track {
+.table-scroll::-webkit-scrollbar-track,
+.compare-table-wrap::-webkit-scrollbar-track {
     background: rgba(10, 14, 10, 0.9);
     border-radius: 8px;
 }
 
-.table-scroll::-webkit-scrollbar-thumb {
+.table-scroll::-webkit-scrollbar-thumb,
+.compare-table-wrap::-webkit-scrollbar-thumb {
     background: linear-gradient(90deg, #5d823b, #a6d36a);
     border-radius: 8px;
 }
@@ -445,6 +491,499 @@ input[type="file"].doom-input::file-selector-button:hover {
 
 .csv-row .doom-input {
     max-width: 400px;
+}
+
+/* SIDE-BY-SIDE COMPARISON */
+.compare-output {
+    display: none;
+    margin-top: 20px;
+}
+
+.compare-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    background: rgba(8, 12, 9, 0.78);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+}
+
+.banner-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.agree-pill {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    padding: 4px 10px;
+    border-radius: 4px;
+}
+
+.agree-pill.yes,
+.agree-pill.actual {
+    background: rgba(78, 117, 53, 0.38);
+    border: 1px solid rgba(166, 211, 106, 0.5);
+    color: #dff3c7;
+}
+
+.agree-pill.pair {
+    background: rgba(48, 62, 70, 0.45);
+    border: 1px solid rgba(164, 185, 195, 0.45);
+    color: #d6e2e6;
+}
+
+.agree-pill.no {
+    background: rgba(145, 76, 56, 0.38);
+    border: 1px solid rgba(224, 122, 95, 0.55);
+    color: #f6cec3;
+}
+
+.delta-text {
+    font-size: 12px;
+    color: #b4c1aa;
+}
+
+.delta-text strong {
+    color: #e7f0de;
+    font-family: monospace;
+}
+
+/* PERFORMANCE DELTA STRIP */
+.delta-strip {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    background: rgba(10, 16, 11, 0.8);
+    border: 1px solid rgba(137, 165, 103, 0.22);
+    border-radius: 7px;
+}
+
+.delta-strip-label {
+    font-family: 'Cinzel', serif;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: #cfd9c4;
+    white-space: nowrap;
+}
+
+.delta-chip-row {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+
+.delta-chip {
+    font-family: monospace;
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: 1px solid rgba(137, 165, 103, 0.22);
+    background: rgba(20, 28, 21, 0.8);
+    color: #b6c2ae;
+}
+
+.delta-chip.gain {
+    border-color: rgba(166, 211, 106, 0.45);
+    background: rgba(60, 92, 38, 0.35);
+    color: #d9f3b8;
+}
+
+.delta-chip.drop {
+    border-color: rgba(224, 122, 95, 0.48);
+    background: rgba(112, 46, 32, 0.38);
+    color: #f6ccc1;
+}
+
+.compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.variant-card {
+    padding: 18px 20px;
+    border-radius: 8px;
+    background: rgba(8, 13, 9, 0.80);
+    border: 1px solid rgba(137, 165, 103, 0.25);
+}
+
+.variant-card.baseline {
+    border-top: 2px solid var(--metal);
+}
+
+.variant-card.tuned {
+    border-top: 2px solid var(--bright-green);
+    box-shadow: 0 0 22px rgba(125, 169, 73, 0.08);
+}
+
+.variant-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.variant-tag {
+    font-family: 'Cinzel', serif;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.6px;
+    color: #eef3e8;
+}
+
+.variant-card.tuned .variant-tag {
+    color: var(--bright-green);
+}
+
+.variant-file {
+    font-size: 10.5px;
+    font-family: monospace;
+    color: #8f9d87;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.variant-main-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.pred-badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 7px 14px;
+    border-radius: 6px;
+    letter-spacing: 0.4px;
+}
+
+.pred-badge.safe {
+    background: rgba(65, 104, 42, 0.35);
+    border: 1px solid rgba(166, 211, 106, 0.55);
+    color: #dff4c5;
+}
+
+.pred-badge.cancel {
+    background: rgba(145, 68, 48, 0.38);
+    border: 1px solid rgba(224, 122, 95, 0.65);
+    color: #f8cfc4;
+}
+
+.variant-latency {
+    font-family: monospace;
+    font-size: 11px;
+    color: #96a48e;
+}
+
+.prob-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    color: #aebba5;
+    margin-bottom: 7px;
+}
+
+.prob-meta strong {
+    color: #eaf2e2;
+    font-family: monospace;
+}
+
+.prob-track {
+    position: relative;
+    height: 12px;
+    width: 100%;
+    border-radius: 6px;
+    background: rgba(25, 34, 26, 0.9);
+    border: 1px solid rgba(137, 165, 103, 0.22);
+    overflow: visible;
+}
+
+.prob-fill {
+    height: 100%;
+    border-radius: 5px;
+    transition: width 0.35s ease;
+}
+
+.prob-fill.safe {
+    background: linear-gradient(90deg, #4b7333, #a6d36a);
+}
+
+.prob-fill.cancel {
+    background: linear-gradient(90deg, #8b4735, #e07a5f);
+}
+
+.threshold-mark {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    width: 2px;
+    background: #f0f4e8;
+    box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
+}
+
+.variant-error {
+    font-family: monospace;
+    font-size: 11.5px;
+    color: #efc4b8;
+    background: rgba(45, 20, 18, 0.65);
+    border: 1px solid rgba(224, 122, 95, 0.35);
+    border-radius: 5px;
+    padding: 10px 12px;
+    white-space: pre-wrap;
+}
+
+.batch-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 10px;
+}
+
+.batch-stats > div {
+    padding: 9px 10px;
+    border-radius: 6px;
+    background: rgba(18, 26, 19, 0.72);
+    border: 1px solid rgba(137, 165, 103, 0.16);
+}
+
+.batch-stats span {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: #919f89;
+    margin-bottom: 3px;
+}
+
+.batch-stats strong {
+    font-family: monospace;
+    font-size: 12.5px;
+    color: #e6efe0;
+}
+
+/* EVALUATION METRICS & CONFUSION MATRIX */
+.eval-section {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(137, 165, 103, 0.18);
+}
+
+.eval-subhead {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #a9bd99;
+    margin-bottom: 8px;
+}
+
+.metric-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.metric-tile {
+    text-align: center;
+    padding: 8px 6px;
+    border-radius: 5px;
+    background: rgba(38, 56, 30, 0.38);
+    border: 1px solid rgba(166, 211, 106, 0.24);
+}
+
+.metric-tile span {
+    display: block;
+    font-size: 9.5px;
+    letter-spacing: 0.7px;
+    color: #a4b896;
+    margin-bottom: 2px;
+}
+
+.metric-tile strong {
+    font-family: monospace;
+    font-size: 12.5px;
+    color: #e6f5d5;
+}
+
+.cm-section {
+    margin-top: 14px;
+}
+
+.cm-grid {
+    display: grid;
+    grid-template-columns: 90px repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    align-items: stretch;
+}
+
+.cm-corner,
+.cm-col-head,
+.cm-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #9fb095;
+    padding: 4px 6px;
+}
+
+.cm-corner {
+    font-size: 9.5px;
+    color: #7d8d76;
+}
+
+.cm-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 8px;
+    border-radius: 6px;
+    font-family: monospace;
+    gap: 2px;
+}
+
+.cm-cell.good {
+    background: rgba(66, 102, 42, 0.34);
+    border: 1px solid rgba(166, 211, 106, 0.42);
+    color: #e5f5d1;
+}
+
+.cm-cell.bad {
+    background: rgba(128, 54, 38, 0.34);
+    border: 1px solid rgba(224, 122, 95, 0.44);
+    color: #f8cfc4;
+}
+
+.cm-label {
+    font-size: 9.5px;
+    letter-spacing: 0.8px;
+    opacity: 0.85;
+}
+
+.cm-cell strong {
+    font-size: 14px;
+}
+
+.cm-pct {
+    font-size: 10.5px;
+    opacity: 0.85;
+}
+
+/* EVALUATION CURVES PLOT PANEL */
+.eval-plot-wrap {
+    margin-top: 16px;
+    padding: 14px 16px;
+    border-radius: 8px;
+    background: rgba(8, 12, 9, 0.78);
+    border: 1px solid var(--border);
+}
+
+.eval-plot-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+
+.eval-plot-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0b100c;
+    border-radius: 6px;
+    border: 1px solid rgba(137, 165, 103, 0.16);
+    padding: 8px;
+}
+
+.eval-plot-stage img {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 4px;
+}
+
+.summary-footnote {
+    margin-top: 10px;
+    font-size: 11px;
+    font-family: monospace;
+    color: #98a88e;
+}
+
+.compare-table-wrap {
+    margin-top: 16px;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(8, 12, 9, 0.76);
+}
+
+.table-caption {
+    padding: 9px 14px;
+    font-size: 11px;
+    color: #a5b49b;
+    background: rgba(24, 34, 22, 0.65);
+    border-bottom: 1px solid var(--border);
+}
+
+.compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-family: monospace;
+}
+
+.compare-table th {
+    padding: 9px 12px;
+    text-align: left;
+    color: #cddbc2;
+    background: rgba(34, 48, 30, 0.48);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+
+.compare-table td {
+    padding: 8px 12px;
+    color: #e0e8d9;
+    border-bottom: 1px solid rgba(137, 165, 103, 0.12);
+    white-space: nowrap;
+}
+
+.mini-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+}
+
+.mini-tag.yes {
+    background: rgba(78, 117, 53, 0.35);
+    color: #d6f0b9;
+}
+
+.mini-tag.no {
+    background: rgba(145, 76, 56, 0.38);
+    color: #f6ccc1;
 }
 
 /* FITTED EDA TOOLBAR & PLOT STAGE */
@@ -546,7 +1085,6 @@ input[type="file"].doom-input::file-selector-button:hover {
 
 .plot-error {
     width: 100%;
-    max-width: 680px;
     padding: 14px 16px;
     background: rgba(28, 14, 14, 0.85);
     border: 1px solid rgba(214, 108, 108, 0.4);
@@ -558,25 +1096,12 @@ input[type="file"].doom-input::file-selector-button:hover {
     white-space: pre-wrap;
 }
 
-/* RESULTS PANEL (model pages) */
-.result-panel {
-    display: none;
-    margin-top: 16px;
-    padding: 14px 16px;
-    background: rgba(6, 9, 7, 0.88);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--bright-green);
-    border-radius: 6px;
-    color: #d6e7c4;
-    font-family: monospace;
-    font-size: 12px;
-    white-space: pre-wrap;
-    overflow-x: auto;
-    max-height: 280px;
-}
+/* Responsive */
+@media (max-width: 960px) {
+    .compare-grid {
+        grid-template-columns: 1fr;
+    }
 
-/* Responsive fallback for small/short screens */
-@media (max-width: 900px) {
     .eda-toolbar {
         grid-template-columns: 1fr 1fr;
     }
