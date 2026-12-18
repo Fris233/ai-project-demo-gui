@@ -47,6 +47,7 @@ from sklearn.metrics import (
 )
 from sklearn.metrics.pairwise import euclidean_distances
 from sklearn.pipeline import Pipeline
+from sklearn.neighbors import NearestNeighbors
 
 # ---------------------------------------------------------------------------
 # Import paths so joblib can unpickle custom wrappers (e.g. Torch MLP, CX9)
@@ -136,8 +137,12 @@ CLASSIFICATION_CAT_COLS = [
 REGRESSION_NUM_COLS = [c for c in CLASSIFICATION_NUM_COLS if c != "ADR"]
 REGRESSION_CAT_COLS = list(CLASSIFICATION_CAT_COLS)
 
-CLUSTERING_NUM_COLS = list(CLASSIFICATION_NUM_COLS)
-CLUSTERING_CAT_COLS = list(CLASSIFICATION_CAT_COLS)
+CLUSTERING_NUM_COLS = [
+    "LeadTime", "StaysInWeekendNights", "StaysInWeekNights",
+    "Adults", "Children", "Babies", "TotalOfSpecialRequests", "ADR",
+    "RequiredCarParkingSpaces",
+]
+CLUSTERING_CAT_COLS = ["MarketSegment", "CustomerType"]
 
 LEGACY_COLUMN_ALIASES = {
     "RequiredCardParkingSpaces": "RequiredCarParkingSpaces",
@@ -198,7 +203,8 @@ def _clu_spec(
         "right_label": right_label,
         "baseline_file": left_file,
         "tuned_file": right_file,
-        "num_cols": CLUSTERING_NUM_COLS,
+        "num_cols": [c for c in CLUSTERING_NUM_COLS
+                     if c != "RequiredCarParkingSpaces" or "kmeans" not in left_file.lower()],
         "cat_cols": CLUSTERING_CAT_COLS,
         "target_col": None,
     }
@@ -275,12 +281,30 @@ MODEL_SPECS: Dict[str, Dict[str, Dict[str, Any]]] = {
         ),
     },
     "clustering": {
+        "kmeans_baseline": _clu_spec(
+            "K-Means — Baseline",
+            "Clustering/baseline_kmeans_deduplicated.joblib",
+            "Clustering/baseline_kmeans_with_duplicates.joblib",
+        ),
         "kmeans_dedup_vs_dup": _clu_spec(
-            "Best K-Means",
-            "Clustering/best_kmeans_deduplicated.joblib",
-            "Clustering/best_kmeans_with_duplicates.joblib",
-            left_label="Deduplicated",
-            right_label="With Duplicates",
+            "K-Means — Tuned",
+            "Clustering/tuned_kmeans_deduplicated.joblib",
+            "Clustering/tuned_kmeans_with_duplicates.joblib",
+        ),
+        "agglomerative_baseline": _clu_spec(
+            "Agglomerative — Baseline",
+            "Clustering/baseline_agglomerative_deduplicated.joblib",
+            "Clustering/baseline_agglomerative_with_duplicates.joblib",
+        ),
+        "agglomerative_tuned": _clu_spec(
+            "Agglomerative — Tuned",
+            "Clustering/tuned_agglomerative_deduplicated.joblib",
+            "Clustering/tuned_agglomerative_with_duplicates.joblib",
+        ),
+        "dbscan_best": _clu_spec(
+            "DBSCAN — Best",
+            "Clustering/best_dbscan_deduplicated.joblib",
+            "Clustering/best_dbscan_with_duplicates.joblib",
         ),
     },
 }
@@ -470,6 +494,82 @@ def resolve_model_path(rel_path: str) -> Optional[Path]:
     return None
 
 
+def _load_clustering_artifact(loaded: Any, path: Path):
+    """Load the fitted model, fitted preprocessor and optional assigner.
+
+    Do not refit any preprocessing or clustering model at inference time.
+    """
+    filename = path.stem.lower()
+    algorithm = (
+        "agglomerative" if "agglomerative" in filename else
+        "dbscan" if "dbscan" in filename else "kmeans"
+    )
+    bundle = dict(loaded) if isinstance(loaded, dict) else {"model": loaded}
+
+    model = bundle.get("model")
+    if model is None:
+        for key in (algorithm, "estimator", "clusterer", "pipeline"):
+            if bundle.get(key) is not None:
+                model = bundle[key]
+                break
+    if model is None:
+        raise ValueError("Clustering artifact does not contain a model.")
+
+    prep = bundle.get("preprocessor")
+    if prep is None and isinstance(model, Pipeline) and len(model.steps) > 1:
+        prep, model = model[:-1], model.steps[-1][1]
+
+    if prep is None:
+        dataset = "with_duplicates" if "with_duplicates" in filename else "deduplicated"
+        prep_name = f"{algorithm}_preprocessor_{dataset}.joblib"
+        # Prefer the preprocessor copied into the GUI folder. Also allow the
+        # exact corresponding original training notebook's saved preprocessor.
+        candidates = [
+            path.parent / prep_name,
+            BACKEND_DIR / "Clustering" / prep_name,
+            PYCHARM_PROJECT_ROOT / "notebooks" / "models" / "clustering" /
+            algorithm / "saved_pipelines" / f"preprocessor_{dataset}.joblib",
+        ]
+        prep_path = next((p for p in candidates if p.is_file()), None)
+        if prep_path is None:
+            raise FileNotFoundError(
+                f"Missing fitted preprocessor: {prep_name}. "
+                "Copy it from the matching clustering notebook's saved_pipelines folder."
+            )
+        prep = joblib.load(prep_path)
+
+    if not hasattr(prep, "transform"):
+        raise TypeError("Clustering preprocessor must be a fitted transformer.")
+
+    if algorithm == "agglomerative":
+        if not hasattr(bundle.get("assigner"), "predict"):
+            raise ValueError("Agglomerative bundle must contain the fitted NearestCentroid assigner.")
+    elif algorithm == "dbscan":
+        if not all(hasattr(model, key) for key in ("components_", "core_sample_indices_", "labels_", "eps")):
+            raise ValueError("DBSCAN artifact must contain a fitted DBSCAN estimator.")
+        # Fit a search index on existing fitted core points, not a new DBSCAN.
+        if len(model.components_) > 0:
+            params = dict(getattr(model, "metric_params", None) or {})
+            nn = NearestNeighbors(
+                n_neighbors=1, metric=model.metric,
+                p=getattr(model, "p", None) or 2,
+                metric_params=params or None, n_jobs=-1,
+            )
+            nn.fit(model.components_)
+            bundle["core_search"] = nn
+    elif not hasattr(model, "predict"):
+        raise TypeError("K-Means estimator must support predict().")
+
+    selected = getattr(prep, "feature_names_in_", None)
+    if selected is None:
+        selected = bundle.get("selected_features")
+    if selected is None:
+        raise ValueError("Cannot determine fitted clustering preprocessor input columns.")
+    bundle.update(model=model, preprocessor=prep, algorithm=algorithm,
+                  selected_features=list(selected))
+    return model, prep, bundle
+
+
 def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, Any]:
     display_file = Path(rel_path).name
     path = resolve_model_path(rel_path)
@@ -492,7 +592,13 @@ def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, An
         }
     try:
         loaded = joblib.load(path)
-        pipe, extra_threshold, preprocessors, meta = _unwrap_loaded_artifact(loaded)
+        clustering_bundle = None
+        if task == "clustering":
+            pipe, prep, clustering_bundle = _load_clustering_artifact(loaded, path)
+            preprocessors = [prep]
+            extra_threshold, meta = None, {}
+        else:
+            pipe, extra_threshold, preprocessors, meta = _unwrap_loaded_artifact(loaded)
         threshold = _extract_threshold(pipe, extra_threshold) if task == "classification" else None
         if task == "regression":
 
@@ -536,6 +642,15 @@ def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, An
             if config["parking_strategy"] != "drop":
                 num_cols.append("RequiredCarParkingSpaces")
 
+        elif task == "clustering":
+            num_cols, cat_cols = [], []
+            for col in clustering_bundle["selected_features"]:
+                if col == "TotalGuests":
+                    num_cols.extend(["Adults", "Children", "Babies"])
+                elif col in CLUSTERING_CAT_COLS:
+                    cat_cols.append(col)
+                else:
+                    num_cols.append(col)
         else:
             num_cols, cat_cols = _inspect_variant_schema(
                 pipe, preprocessors, meta,
@@ -547,6 +662,8 @@ def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, An
         n_clusters = None
         train_inertia = None
         if task == "clustering":
+            if clustering_bundle["algorithm"] == "dbscan":
+                n_clusters = int(len(set(map(int, pipe.labels_)) - {-1}))
             c_est = _extract_cluster_estimator(pipe)
             if c_est is not None:
                 if hasattr(c_est, "n_clusters"):
@@ -570,6 +687,7 @@ def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, An
         return {
             "available": True,
             "regression_bundle": loaded if task == "regression" else None,
+            "clustering_bundle": clustering_bundle,
             "file": display_file,
             "path": str(path),
             "pipe": pipe,
@@ -1032,28 +1150,61 @@ def run_variant_inference(
                 "latency_ms": latency_ms,
             }
 
-        # Clustering
-        Z = _extract_feature_space(pipe, preprocessors, X_aligned)
-        X_in = _apply_external_preprocessors(preprocessors, X_aligned) if preprocessors else X_aligned
-        preds = np.asarray(pipe.predict(X_in)).reshape(-1).astype(int)
-        dists, centers = _compute_centroid_distances(pipe, Z, X_in)
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        # Clustering: use the exact feature engineering and fitted transformer.
+        bundle = entry["clustering_bundle"]
+        raw = X_aligned.copy()
+        selected = bundle["selected_features"]
+        if "TotalGuests" in selected:
+            guest_cols = ["Adults", "Children", "Babies"]
+            raw["TotalGuests"] = raw[guest_cols].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
+            if (raw["TotalGuests"] <= 0).any():
+                raise ValueError("Every booking must have at least one guest.")
+        Z = _to_dense_array(bundle["preprocessor"].transform(raw[selected]), dtype=float)
+        algorithm = bundle["algorithm"]
+        dists, centers, assigned_dist = None, None, None
+        nearest_core_dist = None
 
+        if algorithm == "kmeans":
+            preds = np.asarray(pipe.predict(Z), dtype=int)
+            centers = np.asarray(pipe.cluster_centers_, dtype=float)
+            dists = euclidean_distances(Z, centers)
+            assigned_dist = dists[np.arange(len(preds)), preds]
+
+        elif algorithm == "agglomerative":
+            assigner = bundle["assigner"]
+            preds = np.asarray(assigner.predict(Z), dtype=int)
+            # Training notebook's nearest-centroid assignment.
+            centers = np.asarray(assigner.centroids_, dtype=float)
+            classes = np.asarray(assigner.classes_, dtype=int)
+            distances = euclidean_distances(Z, centers)
+            indices = np.searchsorted(classes, preds)
+            assigned_dist = distances[np.arange(len(preds)), indices]
+            # Existing GUI indexes centroid distances by cluster ID.
+            if np.array_equal(classes, np.arange(len(classes))):
+                dists = distances
+            else:
+                centers = None
+
+        else:  # DBSCAN: nearest fitted core sample within eps, otherwise noise.
+            preds = np.full(len(Z), -1, dtype=int)
+            if bundle.get("core_search") is not None:
+                distances, indices = bundle["core_search"].kneighbors(Z)
+                nearest_core_dist = distances[:, 0]
+                core_labels = pipe.labels_[pipe.core_sample_indices_]
+                valid = nearest_core_dist <= pipe.eps
+                preds[valid] = core_labels[indices[valid, 0]]
+            # DBSCAN has no centroids. Do not present core distances as
+            # centroid distances or calculate K-Means inertia from them.
+
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         n_clusters = entry.get("n_clusters")
         if n_clusters is None:
-            if dists is not None:
-                n_clusters = int(dists.shape[1])
-            elif len(preds) > 0:
-                n_clusters = int(np.max(preds)) + 1
-
-        assigned_dist = None
-        if dists is not None and len(preds) == dists.shape[0]:
-            safe_idx = np.clip(preds, 0, dists.shape[1] - 1)
-            assigned_dist = dists[np.arange(len(preds)), safe_idx]
+            n_clusters = int(len(set(map(int, preds)) - {-1}))
 
         return {
             "available": True,
             "file": entry["file"],
+            "algorithm": algorithm,
             "n_clusters": n_clusters,
             "train_inertia": entry.get("train_inertia"),
             "preds": preds,
@@ -1062,6 +1213,7 @@ def run_variant_inference(
             "centers": centers,
             "dists": dists,
             "assigned_dist": assigned_dist,
+            "nearest_core_dist": nearest_core_dist,
             "latency_ms": latency_ms,
         }
     except Exception as e:
@@ -1172,6 +1324,12 @@ def compute_clustering_quality(
         "eval_sample_size": None,
     }
     if Z is None or len(labels) < 3:
+        return out
+
+    # DBSCAN noise is not a real cluster; exclude it from quality metrics.
+    include = np.asarray(labels) != -1
+    Z, labels = Z[include], np.asarray(labels)[include]
+    if len(labels) < 3:
         return out
 
     n = len(labels)
@@ -1531,12 +1689,12 @@ def render_cluster_projection_plot(
             unique_c = sorted(int(c) for c in np.unique(p_samp))
             for cid in unique_c:
                 m = p_samp == cid
-                color = DOOM_CLUSTER_COLORS[cid % len(DOOM_CLUSTER_COLORS)]
+                color = MUTED_TEXT if cid == -1 else DOOM_CLUSTER_COLORS[cid % len(DOOM_CLUSTER_COLORS)]
                 share = (preds == cid).mean() * 100.0
                 ax.scatter(
                     pts_2d[m, 0], pts_2d[m, 1],
                     s=10, alpha=0.42, color=color, edgecolors="none",
-                    label=f"C{cid} ({share:.1f}%)",
+                    label=f"{'Noise' if cid == -1 else f'C{cid}'} ({share:.1f}%)",
                 )
 
             if cen_2d is not None:
@@ -1620,7 +1778,7 @@ def render_cluster_diag_plot(
             ax_bar.bar_label(bars_t, fmt="%.1f%%", padding=3, color=MUTED_TEXT, fontsize=7.5)
 
         ax_bar.set_xticks(x)
-        ax_bar.set_xticklabels([f"C{c}" for c in cids])
+        ax_bar.set_xticklabels(["Noise" if c == -1 else f"C{c}" for c in cids])
         ax_bar.set_ylabel("Share of Uploaded Rows (%)")
         ax_bar.set_title("Cluster Size Distribution (%)")
         ax_bar.grid(axis="x", visible=False)
@@ -1817,6 +1975,8 @@ def predict_single(task: str, req: PredictRequest):
             "available": True,
             "file": res["file"],
             "cluster": cid,
+            "is_noise": cid == -1,
+            "nearest_core_distance": clean_float(res["nearest_core_dist"][0]) if res.get("nearest_core_dist") is not None else None,
             "n_clusters": res.get("n_clusters"),
             "assigned_distance": assigned_dist,
             "second_distance": second_dist,
@@ -1885,12 +2045,26 @@ async def predict_csv(
     if len(raw_df) == 0:
         raise HTTPException(status_code=400, detail="Uploaded CSV has 0 data rows.")
 
+    excluded_zero_guest_rows = 0
+    if task == "clustering":
+        raw_df.columns = [str(c).strip() for c in raw_df.columns]
+        guest_cols = ["Adults", "Children", "Babies"]
+        if all(c in raw_df.columns for c in guest_cols):
+            guests = raw_df[guest_cols].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
+            excluded_zero_guest_rows = int((guests <= 0).sum())
+            raw_df = raw_df.loc[guests > 0].reset_index(drop=True)
+            if raw_df.empty:
+                raise HTTPException(status_code=400, detail="No bookings with at least one guest.")
+
     X, input_summary, y_true = prepare_dataframe(
         raw_df,
         num_cols=bundle["num_cols"],
         cat_cols=bundle["cat_cols"],
         target_col=target_col,
     )
+
+    if task == "clustering":
+        input_summary["excluded_zero_guest_rows"] = excluded_zero_guest_rows
 
     base_res = run_variant_inference(task, bundle["baseline"], X)
     tuned_res = run_variant_inference(task, bundle["tuned"], X)
@@ -2177,7 +2351,8 @@ async def predict_csv(
         if ad is not None:
             ad_f = ad[np.isfinite(ad)]
             if len(ad_f) > 0:
-                csv_inertia = round(float(np.sum(ad_f ** 2)), 2)
+                if res.get("algorithm") == "kmeans":
+                    csv_inertia = round(float(np.sum(ad_f ** 2)), 2)
                 mean_dist = round(float(ad_f.mean()), 4)
 
         shares = [p["share_pct"] for p in profiles] if profiles else []
@@ -2186,7 +2361,9 @@ async def predict_csv(
             "file": res["file"],
             "latency_ms": res["latency_ms"],
             "n_clusters": res.get("n_clusters"),
-            "active_clusters": int(len(profiles)),
+            "active_clusters": int(len(set(map(int, preds)) - {-1})),
+            "noise_count": int((preds == -1).sum()),
+            "noise_ratio": float((preds == -1).mean()),
             "train_inertia": round(res["train_inertia"], 2) if res.get("train_inertia") is not None else None,
             "csv_inertia": csv_inertia,
             "mean_distance": mean_dist,
@@ -2493,3 +2670,4 @@ def generate_eda_plot(req: EDARequest):
     finally:
         if fig is not None:
             plt.close(fig)
+
