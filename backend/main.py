@@ -52,7 +52,8 @@ from sklearn.pipeline import Pipeline
 # Import paths so joblib can unpickle custom wrappers (e.g. Torch MLP, CX9)
 # ---------------------------------------------------------------------------
 BACKEND_DIR = Path(__file__).parent
-PYCHARM_PROJECT_ROOT = Path("/home/fris/PycharmProjects/ML-Project")
+PYCHARM_PROJECT_ROOT = BACKEND_DIR.parent.parent / "ML-Project"
+#PYCHARM_PROJECT_ROOT = Path("/home/fris/PycharmProjects/ML-Project")
 HAKIM_DIR = PYCHARM_PROJECT_ROOT / "Hakim_Classification"
 HAKIM_MODELS_DIR = HAKIM_DIR / "Models"
 
@@ -877,7 +878,7 @@ def predict_regression(raw_df, bundle):
 
     df["Children"] = df["Children"].replace(
         ["NA", "NULL", "nan", "None", ""], "0"
-    )
+    ).fillna("0")
 
     for col, replacement in {
         "Country": "Other",
