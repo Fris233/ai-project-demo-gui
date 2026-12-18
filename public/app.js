@@ -1403,4 +1403,4 @@ function renderEDA() {
     });
 }
 
-renderModelPage("classification");
+renderModelPage("regression");

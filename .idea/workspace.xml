@@ -5,25 +5,9 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="9a88ac69-5af6-468e-8b30-021690fe1297" name="Changes" comment="hooked up models">
-      <change afterPath="$PROJECT_DIR$/backend/Classification/Neural_Network/baseline_neural_network_CX9_PCA.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Clustering/best_kmeans_deduplicated.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Clustering/best_kmeans_with_duplicates.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Regression/nnregresbaseline.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Regression/nnregrestuned.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Regression/svrbaseline.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Regression/svrtuned.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Regression/xgboostbaseline.joblib" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/backend/Regression/xgboosttuned.joblib" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Results/Logistic_Regression_Comparing_Results.csv" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Results/Logistic_Regression_Final_Results.csv" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Results/Logistic_Regression_Final_Tuned_Results.csv" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Results/Random_Forest_Final_Results.csv" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/backend/Results/Random_Forest_Final_Tuned_Results.csv" beforeDir="false" />
       <change beforePath="$PROJECT_DIR$/backend/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/backend/main.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/public/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/public/app.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/public/style.css" beforeDir="false" afterPath="$PROJECT_DIR$/public/style.css" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -53,12 +37,12 @@
     &quot;assignee&quot;: &quot;Fris233&quot;
   }
 }</component>
-  <component name="GithubPullRequestsUISettings">{
-  &quot;selectedUrlAndAccountId&quot;: {
-    &quot;url&quot;: &quot;https://github.com/Fris233/ai-project-demo-gui.git&quot;,
-    &quot;accountId&quot;: &quot;60c9c9d6-67e1-48a3-88af-423fb0117101&quot;
+  <component name="GithubPullRequestsUISettings"><![CDATA[{
+  "selectedUrlAndAccountId": {
+    "url": "https://github.com/Fris233/ai-project-demo-gui.git",
+    "accountId": "3933bdc2-7cce-460e-b85e-9c7b4ee874a7"
   }
-}</component>
+}]]></component>
   <component name="ProjectColorInfo">{
   &quot;associatedIndex&quot;: 4,
   &quot;fromUser&quot;: false
@@ -73,6 +57,7 @@
     "DefaultHtmlFileTemplate": "HTML File",
     "ModuleVcsDetector.initialDetectionPerformed": "true",
     "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
     "RunOnceActivity.git.unshallow": "true",
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
     "codeWithMe.voiceChat.enabledByDefault": "false",
@@ -87,7 +72,8 @@
     "node.js.selected.package.jshint": "",
     "node.js.selected.package.tslint": "(autodetect)",
     "nodejs_package_manager_path": "npm",
-    "python.packages.toolwindow.project.migrated.to.right.top.v2": "true"
+    "python.packages.toolwindow.project.migrated.to.right.top.v2": "true",
+    "settings.editor.selected.configurable": "com.jetbrains.python.configuration.PyActiveSdkModuleConfigurable"
   }
 }]]></component>
   <component name="RecentsManager">
@@ -112,7 +98,7 @@
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
-        <option value="bundled-js-predefined-d6986cc7102b-4abd2a77f808-JavaScript-WS-262.10968.77" />
+        <option value="bundled-python-sdk-2653e85de345-6d6dccd035ac-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-253.31033.139" />
       </set>
     </attachedChunks>
   </component>
@@ -151,7 +137,6 @@
     <option name="version" value="3" />
   </component>
   <component name="VcsManagerConfiguration">
-    <option name="CHECK_CODE_SMELLS_BEFORE_PROJECT_COMMIT" value="false" />
     <MESSAGE value="EDA cleaning outputs" />
     <MESSAGE value="hooked up models" />
     <option name="LAST_COMMIT_MESSAGE" value="hooked up models" />

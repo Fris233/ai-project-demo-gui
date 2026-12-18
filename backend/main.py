@@ -493,9 +493,53 @@ def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, An
         loaded = joblib.load(path)
         pipe, extra_threshold, preprocessors, meta = _unwrap_loaded_artifact(loaded)
         threshold = _extract_threshold(pipe, extra_threshold) if task == "classification" else None
-        num_cols, cat_cols = _inspect_variant_schema(
-            pipe, preprocessors, meta, spec["num_cols"], spec["cat_cols"]
-        )
+        if task == "regression":
+
+            config = loaded["preprocessing_objects"]["feature_config"]
+
+            num_cols = [
+                "LeadTime",
+                "ArrivalDateYear",
+                "ArrivalDateWeekNumber",
+                "ArrivalDateDayOfMonth",
+                "StaysInWeekendNights",
+                "StaysInWeekNights",
+                "Adults",
+                "Children",
+                "IsRepeatedGuest"
+            ]
+
+            cat_cols = [
+                "ArrivalDateMonth",
+                "Meal",
+                "Country",
+                "MarketSegment",
+                "ReservedRoomType",
+                "DepositType",
+                "Agent",
+                "CustomerType"
+            ]
+
+            if config["keep_company"]:
+                cat_cols.append("Company")
+
+            if config["keep_distribution_channel"]:
+                cat_cols.append("DistributionChannel")
+
+            if config["history_strategy"] == "with_history":
+                num_cols.append("PreviousBookingsNotCanceled")
+
+            if config["waiting_list_strategy"] != "drop":
+                num_cols.append("DaysInWaitingList")
+
+            if config["parking_strategy"] != "drop":
+                num_cols.append("RequiredCarParkingSpaces")
+
+        else:
+            num_cols, cat_cols = _inspect_variant_schema(
+                pipe, preprocessors, meta,
+                spec["num_cols"], spec["cat_cols"]
+            )
         expected_cols = _merge_unique(num_cols, cat_cols)
         target_col = _infer_target_col(task, meta, spec.get("target_col"), expected_cols)
 
@@ -524,6 +568,7 @@ def load_variant(task: str, rel_path: str, spec: Dict[str, Any]) -> Dict[str, An
 
         return {
             "available": True,
+            "regression_bundle": loaded if task == "regression" else None,
             "file": display_file,
             "path": str(path),
             "pipe": pipe,
@@ -817,6 +862,119 @@ def _compute_centroid_distances(
         pass
     return None, centers
 
+def predict_regression(raw_df, bundle):
+
+    df = raw_df.copy()
+
+    objects = bundle["preprocessing_objects"]
+    config = objects["feature_config"]
+
+    # 1. Clean input values
+    df.columns = df.columns.str.strip()
+
+    for col in df.columns:
+        df[col] = df[col].astype(str).str.strip()
+
+    df["Children"] = df["Children"].replace(
+        ["NA", "NULL", "nan", "None", ""], "0"
+    )
+
+    for col, replacement in {
+        "Country": "Other",
+        "Agent": "Other",
+        "Company": "NoCompany"
+    }.items():
+        df[col] = df[col].replace(
+            ["NULL", "nan", "None", ""], replacement
+        )
+
+    df["Country"] = df["Country"].replace("CN", "CHN")
+
+    # 2. Convert numerical columns
+    numerical = [
+        "LeadTime", "ArrivalDateYear",
+        "ArrivalDateWeekNumber", "ArrivalDateDayOfMonth",
+        "Adults", "Children", "StaysInWeekendNights",
+        "StaysInWeekNights", "IsRepeatedGuest",
+        "PreviousBookingsNotCanceled", "DaysInWaitingList",
+        "RequiredCarParkingSpaces"
+    ]
+
+    for col in numerical:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col]).astype(int)
+
+    # 3. Cyclical date encoding
+    months = {
+        name: i for i, name in enumerate([
+            "January", "February", "March", "April",
+            "May", "June", "July", "August",
+            "September", "October", "November", "December"
+        ], start=1)
+    }
+
+    month = df["ArrivalDateMonth"].map(months).astype(int)
+    week = df["ArrivalDateWeekNumber"]
+
+    df["ArrivalMonthSin"] = np.sin(2 * np.pi * (month - 1) / 12)
+    df["ArrivalMonthCos"] = np.cos(2 * np.pi * (month - 1) / 12)
+
+    df["ArrivalWeekSin"] = np.sin(2 * np.pi * (week - 1) / 53)
+    df["ArrivalWeekCos"] = np.cos(2 * np.pi * (week - 1) / 53)
+
+    # 4. Feature engineering
+    if config["guest_strategy"] == "combined":
+        df["TotalGuests"] = df["Adults"] + df["Children"]
+
+    if config["stay_strategy"] == "combined":
+        df["TotalNights"] = (
+            df["StaysInWeekendNights"] +
+            df["StaysInWeekNights"]
+        )
+
+    df["IsNonRefundable"] = (
+        df["DepositType"] == "Non Refund"
+    ).astype(int)
+
+    if config["parking_strategy"] == "binary":
+        df["RequiresParking"] = (
+            df["RequiredCarParkingSpaces"] > 0
+        ).astype(int)
+
+    # 5. Apply saved category grouping
+    for col, categories in objects["grouping_rules"].items():
+        df[col] = df[col].where(
+            df[col].isin(categories), "Other"
+        )
+
+    # 6. Apply saved target encoding
+    for col, info in objects["encoders"].items():
+        df[col] = (
+            df[col].astype(str)
+            .map(info["mapping"])
+            .fillna(info["prior"])
+            .astype(float)
+        )
+
+    # 7. Apply saved scaler
+    scaled_columns = objects["scaled_columns"]
+
+    if scaled_columns:
+        df[scaled_columns] = objects["scaler"].transform(
+            df[scaled_columns]
+        )
+
+    # 8. Select features in their correct order
+    X = df[bundle["feature_names"]]
+
+    # 9. Predict
+    predictions = bundle["model"].predict(X)
+
+    # 10. Reverse target transformation (SVR)
+    if bundle["target_transform"] == "log":
+        predictions = np.expm1(predictions)
+
+    return np.asarray(predictions, dtype=float).reshape(-1)
 
 def run_variant_inference(
         task: str,
@@ -859,8 +1017,10 @@ def run_variant_inference(
             }
 
         if task == "regression":
-            X_in = _apply_external_preprocessors(preprocessors, X_aligned) if preprocessors else X_aligned
-            preds = np.asarray(pipe.predict(X_in), dtype=float).reshape(-1)
+            preds = predict_regression(
+                X_slice,
+                entry["regression_bundle"]
+            )
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return {
                 "available": True,
