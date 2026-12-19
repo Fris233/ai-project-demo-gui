@@ -28,3 +28,17 @@ uvicorn main:app --reload --port 8000
 npm install
 node server.js
 ```
+# Download and install fnm:
+winget install Schniz.fnm
+
+# In lieu of restarting the shell
+fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression
+
+# Download and install Node.js:
+fnm install --use 26
+
+# Verify the Node.js version:
+node -v # Should print "v26.15.1".
+
+# Verify npm version:
+npm -v # Should print "11.21.3".
