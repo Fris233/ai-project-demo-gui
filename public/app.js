@@ -1368,7 +1368,7 @@ function renderEDA() {
                 "H2.csv  •  " + info.rows.toLocaleString() + " rows  •  " + info.columns.length + " cols";
         })
         .catch(function () {});
-
+-
     document.getElementById("eda-form").addEventListener("submit", async function (e) {
         e.preventDefault();
         const plotType = plotTypeSelect.value;
