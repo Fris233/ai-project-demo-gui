@@ -2055,6 +2055,13 @@ async def predict_csv(
     excluded_zero_guest_rows = 0
     if task == "clustering":
         raw_df.columns = [str(c).strip() for c in raw_df.columns]
+        if task == "clustering":
+            raw_df.columns = [str(c).strip() for c in raw_df.columns]
+
+            # Remove negative ADR values
+            raw_df["ADR"] = pd.to_numeric(raw_df["ADR"], errors="coerce")
+            raw_df = raw_df[raw_df["ADR"] >= 0].copy()
+            raw_df = raw_df.reset_index(drop=True)
         guest_cols = ["Adults", "Children", "Babies"]
         if all(c in raw_df.columns for c in guest_cols):
             guests = raw_df[guest_cols].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
