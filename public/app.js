@@ -139,12 +139,21 @@ const TASK_META = {
         label: "CLUSTERING",
         titleWhite: "CLUSTERING",
         titleGreen: "ANALYSIS",
-        subtitle: "Compare Best K-Means segments (Deduplicated vs With Duplicates) with 2D PCA maps and overlap analytics.",
+        subtitle: "Compare baseline and tuned K-Means, DBSCAN, and Agglomerative models (Deduplicated vs With Duplicates).",
         csvHint: "Upload any CSV containing the required columns (extra columns are ignored by the model; Silhouette, Davies–Bouldin, Calinski–Harabasz, ARI/NMI, 2D PCA cluster projections, and cluster profiles are computed. If IsCanceled is present, it is used strictly to profile each cluster).",
         fallbackModels: [
-            { key: "kmeans_dedup_vs_dup", display_name: "Best K-Means", left_label: "Deduplicated", right_label: "With Duplicates", comparison_title: "Deduplicated vs With Duplicates" }
-        ],
-        defaultCols: CLASSIFICATION_DEFAULT_COLS
+            { key: "kmeans_baseline", display_name: "K-Means — Baseline" },
+            { key: "kmeans_dedup_vs_dup", display_name: "K-Means — Tuned" },
+            { key: "agglomerative_baseline", display_name: "Agglomerative — Baseline" },
+            { key: "agglomerative_tuned", display_name: "Agglomerative — Tuned" },
+            { key: "dbscan_baseline", display_name: "DBSCAN — Baseline" },
+            { key: "dbscan_tuned", display_name: "DBSCAN — Tuned" }
+        ].map(function (m) {
+            return Object.assign(m, {left_label: "Deduplicated", right_label: "With Duplicates"});
+        }),
+        defaultCols: ["LeadTime", "StaysInWeekendNights", "StaysInWeekNights",
+            "Adults", "Children", "Babies", "TotalOfSpecialRequests", "ADR",
+            "MarketSegment", "CustomerType"]
     }
 };
 
@@ -206,6 +215,7 @@ function rowPct(part, total) {
 }
 
 function clusterColor(cid) {
+    if (Number(cid) === -1) return "#9fb095";
     const idx = Math.abs(parseInt(cid, 10) || 0) % CLUSTER_COLORS.length;
     return CLUSTER_COLORS[idx];
 }
@@ -317,6 +327,9 @@ function renderInputSummaryNote(summary) {
     const parts = ["Used " + summary.used_columns + " feature cols"];
     if (summary.applied_aliases && summary.applied_aliases.length) {
         parts.push("Renamed: " + summary.applied_aliases.join(", "));
+    }
+    if (summary.excluded_zero_guest_rows) {
+        parts.push("Excluded " + summary.excluded_zero_guest_rows + " zero-guest rows");
     }
     if (summary.ignored_columns && summary.ignored_columns.length) {
         parts.push("Ignored: " + summary.ignored_columns.join(", "));
@@ -481,15 +494,17 @@ function renderManualVariantCard(roleTitle, isRight, data, task) {
         "</div>" +
         '<div class="variant-main-row">' +
         '<span class="cluster-badge" style="border-color:' + cc + ";color:" + cc + ';">' +
-        '<span class="cluster-dot" style="background:' + cc + ';"></span>Cluster ' + data.cluster +
+        '<span class="cluster-dot" style="background:' + cc + ';"></span>' + (data.is_noise ? "Noise (-1)" : "Cluster " + data.cluster) +
         "</span>" +
         '<span class="variant-latency">' + data.latency_ms + " ms</span>" +
         "</div>" +
         '<div class="batch-stats">' +
         "<div><span>Total Clusters</span><strong>" + (data.n_clusters !== null && data.n_clusters !== undefined ? data.n_clusters : "—") + "</strong></div>" +
-        "<div><span>Assigned Dist</span><strong>" + numStr(data.assigned_distance, 4) + "</strong></div>" +
-        "<div><span>2nd Closest</span><strong>" + numStr(data.second_distance, 4) + "</strong></div>" +
-        "<div><span>Margin (d2−d1)</span><strong>" + numStr(data.margin, 4) + "</strong></div>" +
+        (data.algorithm === "dbscan"
+            ? "<div><span>Nearest Core Distance</span><strong>" + numStr(data.nearest_core_distance, 4) + "</strong></div>"
+            : "<div><span>Assigned Dist</span><strong>" + numStr(data.assigned_distance, 4) + "</strong></div>" +
+              "<div><span>2nd Closest</span><strong>" + numStr(data.second_distance, 4) + "</strong></div>" +
+              "<div><span>Margin (d2−d1)</span><strong>" + numStr(data.margin, 4) + "</strong></div>") +
         "</div>" +
         distBarsHtml +
         "</div>"
@@ -850,7 +865,7 @@ function renderCluProfileTable(profiles, profileCols) {
             const col = clusterColor(p.cluster);
             return (
                 "<tr>" +
-                '<td><span class="cluster-chip" style="border-color:' + col + ";color:" + col + ';"><span class="cluster-dot" style="background:' + col + ';"></span>C' + p.cluster + "</span></td>" +
+                '<td><span class="cluster-chip" style="border-color:' + col + ";color:" + col + ';"><span class="cluster-dot" style="background:' + col + ';"></span>' + (p.cluster === -1 ? "Noise" : "C" + p.cluster) + "</span></td>" +
                 "<td>" + p.count.toLocaleString() + "</td>" +
                 "<td>" + numStr(p.share_pct, 1) + "%</td>" +
                 "<td>" + numStr(p.mean_dist, 3) + "</td>" +
@@ -910,9 +925,14 @@ function renderCluCsvComparison(data) {
             '<div class="batch-stats">' +
             "<div><span>Clusters (K)</span><strong>" + (card.n_clusters !== null && card.n_clusters !== undefined ? card.n_clusters : "—") + "</strong></div>" +
             "<div><span>Populated</span><strong>" + card.active_clusters + "</strong></div>" +
-            "<div><span>CSV Inertia</span><strong>" + (card.csv_inertia !== null && card.csv_inertia !== undefined ? card.csv_inertia.toLocaleString() : "—") + "</strong></div>" +
-            "<div><span>Train Inertia</span><strong>" + (card.train_inertia !== null && card.train_inertia !== undefined ? card.train_inertia.toLocaleString() : "—") + "</strong></div>" +
-            "<div><span>Mean Dist</span><strong>" + numStr(card.mean_distance, 4) + "</strong></div>" +
+            (card.algorithm === "dbscan"
+                ? "<div><span>Noise</span><strong>" + card.noise_count.toLocaleString() + " (" + numStr(card.noise_ratio * 100, 1) + "%)</strong></div>" +
+                  "<div><span>Mean Core Distance</span><strong>" + numStr(card.mean_core_distance, 4) + "</strong></div>"
+                : (card.algorithm === "kmeans"
+                    ? "<div><span>CSV Inertia</span><strong>" + (card.csv_inertia !== null && card.csv_inertia !== undefined ? card.csv_inertia.toLocaleString() : "—") + "</strong></div>" +
+                      "<div><span>Train Inertia</span><strong>" + (card.train_inertia !== null && card.train_inertia !== undefined ? card.train_inertia.toLocaleString() : "—") + "</strong></div>"
+                    : "") +
+                  "<div><span>Mean Centroid Distance</span><strong>" + numStr(card.mean_distance, 4) + "</strong></div>") +
             "<div><span>Latency</span><strong>" + card.latency_ms + " ms</strong></div>" +
             "</div>" +
             '<div class="eval-section">' +
@@ -934,19 +954,19 @@ function renderCluCsvComparison(data) {
     const rowsHtml = (data.preview || [])
         .map(function (r) {
             const bCell = r.baseline_pred !== undefined
-                ? '<span class="cluster-chip" style="border-color:' + clusterColor(r.baseline_pred) + ";color:" + clusterColor(r.baseline_pred) + ';"><span class="cluster-dot" style="background:' + clusterColor(r.baseline_pred) + ';"></span>C' + r.baseline_pred + "</span>"
+                ? '<span class="cluster-chip" style="border-color:' + clusterColor(r.baseline_pred) + ";color:" + clusterColor(r.baseline_pred) + ';"><span class="cluster-dot" style="background:' + clusterColor(r.baseline_pred) + ';"></span>' + (r.baseline_pred === -1 ? "Noise" : "C" + r.baseline_pred) + "</span>"
                 : "—";
             const tCell = r.tuned_pred !== undefined
-                ? '<span class="cluster-chip" style="border-color:' + clusterColor(r.tuned_pred) + ";color:" + clusterColor(r.tuned_pred) + ';"><span class="cluster-dot" style="background:' + clusterColor(r.tuned_pred) + ';"></span>C' + r.tuned_pred + "</span>"
+                ? '<span class="cluster-chip" style="border-color:' + clusterColor(r.tuned_pred) + ";color:" + clusterColor(r.tuned_pred) + ';"><span class="cluster-dot" style="background:' + clusterColor(r.tuned_pred) + ';"></span>' + (r.tuned_pred === -1 ? "Noise" : "C" + r.tuned_pred) + "</span>"
                 : "—";
             return (
                 "<tr>" +
                 "<td>" + r.row + "</td>" +
                 (hasCancelRef ? "<td>" + (r.is_canceled_ref !== undefined ? r.is_canceled_ref : "—") + "</td>" : "") +
                 "<td>" + bCell + "</td>" +
-                "<td>" + numStr(r.baseline_dist, 4) + "</td>" +
+                "<td>" + numStr(r.baseline_core_dist ?? r.baseline_dist, 4) + "</td>" +
                 "<td>" + tCell + "</td>" +
-                "<td>" + numStr(r.tuned_dist, 4) + "</td>" +
+                "<td>" + numStr(r.tuned_core_dist ?? r.tuned_dist, 4) + "</td>" +
                 "</tr>"
             );
         })
@@ -957,9 +977,9 @@ function renderCluCsvComparison(data) {
         "<th>Row</th>" +
         (hasCancelRef ? "<th>IsCanceled (Ref)</th>" : "") +
         "<th>" + escapeHtml(leftLabel) + " Cluster</th>" +
-        "<th>" + escapeHtml(leftLabel) + " Dist</th>" +
+        "<th>" + escapeHtml(leftLabel) + (data.baseline?.algorithm === "dbscan" ? " Core Dist</th>" : " Centroid Dist</th>") +
         "<th>" + escapeHtml(rightLabel) + " Cluster</th>" +
-        "<th>" + escapeHtml(rightLabel) + " Dist</th>" +
+        "<th>" + escapeHtml(rightLabel) + (data.tuned?.algorithm === "dbscan" ? " Core Dist</th>" : " Centroid Dist</th>") +
         "</tr>";
 
     const stem = data.filename ? data.filename.replace(/\.csv$/i, "") : "batch";
@@ -1404,3 +1424,4 @@ function renderEDA() {
 }
 
 renderModelPage("regression");
+

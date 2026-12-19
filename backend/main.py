@@ -140,7 +140,6 @@ REGRESSION_CAT_COLS = list(CLASSIFICATION_CAT_COLS)
 CLUSTERING_NUM_COLS = [
     "LeadTime", "StaysInWeekendNights", "StaysInWeekNights",
     "Adults", "Children", "Babies", "TotalOfSpecialRequests", "ADR",
-    "RequiredCarParkingSpaces",
 ]
 CLUSTERING_CAT_COLS = ["MarketSegment", "CustomerType"]
 
@@ -203,8 +202,7 @@ def _clu_spec(
         "right_label": right_label,
         "baseline_file": left_file,
         "tuned_file": right_file,
-        "num_cols": [c for c in CLUSTERING_NUM_COLS
-                     if c != "RequiredCarParkingSpaces" or "kmeans" not in left_file.lower()],
+        "num_cols": list(CLUSTERING_NUM_COLS),
         "cat_cols": CLUSTERING_CAT_COLS,
         "target_col": None,
     }
@@ -301,10 +299,15 @@ MODEL_SPECS: Dict[str, Dict[str, Dict[str, Any]]] = {
             "Clustering/tuned_agglomerative_deduplicated.joblib",
             "Clustering/tuned_agglomerative_with_duplicates.joblib",
         ),
-        "dbscan_best": _clu_spec(
-            "DBSCAN — Best",
-            "Clustering/best_dbscan_deduplicated.joblib",
-            "Clustering/best_dbscan_with_duplicates.joblib",
+        "dbscan_baseline": _clu_spec(
+            "DBSCAN — Baseline",
+            "Clustering/baseline_dbscan_deduplicated.joblib",
+            "Clustering/baseline_dbscan_with_duplicates.joblib",
+        ),
+        "dbscan_tuned": _clu_spec(
+            "DBSCAN — Tuned",
+            "Clustering/tuned_dbscan_deduplicated.joblib",
+            "Clustering/tuned_dbscan_with_duplicates.joblib",
         ),
     },
 }
@@ -1832,6 +1835,9 @@ def render_cluster_diag_plot(
 def get_model_bundle(task: str, model_key: str) -> Dict[str, Any]:
     if task not in LOADED_MODELS:
         raise HTTPException(status_code=404, detail=f"Unknown task: '{task}'")
+    # Preserve old clients while using the current tuned DBSCAN artifacts.
+    if task == "clustering" and model_key == "dbscan_best":
+        model_key = "dbscan_tuned"
     if model_key not in LOADED_MODELS[task]:
         available_keys = list(LOADED_MODELS[task].keys())
         if not available_keys:
@@ -1975,10 +1981,11 @@ def predict_single(task: str, req: PredictRequest):
             "available": True,
             "file": res["file"],
             "cluster": cid,
+            "algorithm": res.get("algorithm"),
             "is_noise": cid == -1,
             "nearest_core_distance": clean_float(res["nearest_core_dist"][0]) if res.get("nearest_core_dist") is not None else None,
             "n_clusters": res.get("n_clusters"),
-            "assigned_distance": assigned_dist,
+            "assigned_distance": clean_float(res["assigned_dist"][0]) if res.get("assigned_dist") is not None else assigned_dist,
             "second_distance": second_dist,
             "margin": margin,
             "centroid_distances": centroid_dists,
@@ -2337,6 +2344,8 @@ async def predict_csv(
             export_df[f"{slug}_cluster"] = res["preds"]
             if res.get("assigned_dist") is not None:
                 export_df[f"{slug}_dist_to_centroid"] = np.round(res["assigned_dist"], 5)
+            if res.get("nearest_core_dist") is not None:
+                export_df[f"{slug}_dist_to_nearest_core"] = np.round(res["nearest_core_dist"], 5)
 
     def _summarize_clu(res: Dict[str, Any]) -> Dict[str, Any]:
         if not res["available"]:
@@ -2355,10 +2364,13 @@ async def predict_csv(
                     csv_inertia = round(float(np.sum(ad_f ** 2)), 2)
                 mean_dist = round(float(ad_f.mean()), 4)
 
-        shares = [p["share_pct"] for p in profiles] if profiles else []
+        core_dist = res.get("nearest_core_dist")
+        shares = [p["share_pct"] for p in profiles if p["cluster"] != -1]
         return {
             "available": True,
             "file": res["file"],
+            "algorithm": res.get("algorithm"),
+            "mean_core_distance": clean_float(np.mean(core_dist)) if core_dist is not None else None,
             "latency_ms": res["latency_ms"],
             "n_clusters": res.get("n_clusters"),
             "active_clusters": int(len(set(map(int, preds)) - {-1})),
@@ -2420,10 +2432,14 @@ async def predict_csv(
             row_obj["baseline_pred"] = int(base_res["preds"][i])
             if base_res.get("assigned_dist") is not None and np.isfinite(base_res["assigned_dist"][i]):
                 row_obj["baseline_dist"] = round(float(base_res["assigned_dist"][i]), 4)
+            if base_res.get("nearest_core_dist") is not None:
+                row_obj["baseline_core_dist"] = clean_float(base_res["nearest_core_dist"][i])
         if tuned_res["available"]:
             row_obj["tuned_pred"] = int(tuned_res["preds"][i])
             if tuned_res.get("assigned_dist") is not None and np.isfinite(tuned_res["assigned_dist"][i]):
                 row_obj["tuned_dist"] = round(float(tuned_res["assigned_dist"][i]), 4)
+            if tuned_res.get("nearest_core_dist") is not None:
+                row_obj["tuned_core_dist"] = clean_float(tuned_res["nearest_core_dist"][i])
         preview_rows.append(row_obj)
 
     download_token = cache_csv_download(
@@ -2670,4 +2686,5 @@ def generate_eda_plot(req: EDARequest):
     finally:
         if fig is not None:
             plt.close(fig)
+
 

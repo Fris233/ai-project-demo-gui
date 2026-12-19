@@ -42,3 +42,6 @@ node -v # Should print "v26.15.1".
 
 # Verify npm version:
 npm -v # Should print "11.21.3".
+
+
+python -m pip install torch
